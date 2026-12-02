@@ -99,6 +99,13 @@ export class SupabaseRest {
   delete<T = void>(table: string, filter: string): Promise<T> {
     return this.request<T>(`/${table}?${filter}`, { method: 'DELETE' });
   }
+
+  rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+    return this.request<T>(`/rpc/${fn}`, {
+      method: 'POST',
+      body: JSON.stringify(args),
+    });
+  }
 }
 
 export function eq(value: string): string {

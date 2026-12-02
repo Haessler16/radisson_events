@@ -1,112 +1,93 @@
 # Relatório de importação e registros para revisão manual
 
-Data: 01/12/2026  
-Escopo: migração das planilhas de Natal 2026 e Réveillon 2027.
+Data: 02/12/2026  
+Escopo: migração das planilhas de Natal 2026 e Réveillon 2026.
 
-## 1. Situação dos arquivos entregues
+## 1. Arquivos oficiais
 
-Não foi localizado nenhum arquivo `.xlsx`/`.xls` do Radisson dentro do workspace
-`/Users/macbookj/Documents/Projects/Radisson` nem nos diretórios acessíveis do projeto.
+Os dois arquivos estão na raiz do projeto e foram lidos na íntegra:
 
-Por esse motivo:
+- `RESERVAS NATAL 2026.xlsx` — aba `Plan1`, cabeçalho na linha 4, reservas nas linhas 5 a 11.
+- `RESERVAS REVEILLON 2026.xlsx` — aba `Plan1`, cabeçalho na linha 4, reservas nas linhas 5 a 11.
 
-- **Não foi executada uma importação real das duas planilhas originais.**
-- A tela de importação foi implementada e testada com planilhas sintéticas que reproduzem a
-  estrutura documentada (colunas C–M).
-- As únicas reservas carregadas no modo demonstração são os seis registros históricos de exemplo
-  que já existiam no protótipo. Elas estão marcadas como históricas e não devem ser tratadas como
-  a carga oficial.
+O arquivo `RESERVAS REVEILLON 2026(1).xlsx` citado na auditoria é duplicata do segundo e não
+deve ser importado novamente. O evento é detectado pelo nome do arquivo e pode ser corrigido
+na tela antes de confirmar.
 
-Para concluir a migração real:
+## 2. Contagem reconciliada
 
-1. Coloque os dois arquivos na máquina que acessa a aplicação.
-2. Abra **Importar planilha**.
-3. Confira o evento detectado, o funcionário padrão e o mapeamento de colunas.
-4. Revise os avisos de pagamento vazio, texto livre, saldo divergente e duplicidade.
-5. Baixe o relatório CSV antes de confirmar e guarde-o com o lote.
+| Evento | Reservas | Adultos | Crianças 7–12 | Cortesias 0–6 | Convidados | Soma dos totais |
+|---|---:|---:|---:|---:|---:|---:|
+| Natal 2026 | 7 | 26 | 5 | 3 | 34 | R$ 26.081,79 |
+| Réveillon 2026 | 7 | 14 | 1 | 1 | 16 | R$ 15.790,50 |
+| **Total** | **14** | **40** | **6** | **4** | **50** | **R$ 41.872,29** |
 
-O evento é detectado pelo nome do arquivo: contém “reveillon”/“réveillon” → Réveillon; caso
-contrário → Natal. A seleção pode ser corrigida na tela.
+Os testes `tests/real-sheets.test.ts` leem esses mesmos arquivos e verificam as 14 reservas,
+os 50 convidados e os dois totais. A reexecução do mesmo lote não cria reservas nem pagamentos
+duplicados (chave evento + arquivo + aba + linha).
 
-## 2. O que a importação preserva
+## 3. Linhas que não viram reserva
 
-- `total_cents`, valor pago e saldo original de cada linha.
-- Origem: `is_historical = true`, `source = 'import'`, nome do arquivo, aba e linha.
-- Texto original da coluna K em observações.
-- Saldo informado em J em `legacy_due_cents` quando divergir do cálculo.
-- Um lançamento em `payments` com origem `imported` para cada linha com valor pago.
-- Sinalizações em `data_quality_flags` para revisão posterior.
+| Arquivo | Linha | Conteúdo | Tratamento |
+|---|---:|---|---|
+| Natal | 41 | `Lista de espera` | Ignorada como cabeçalho de seção |
+| Réveillon | 44 | `ROBERTO MENDES CANCELOU RESERVA DE CEIA NO SITE` | Ignorada como registro informativo de cancelamento |
+| Ambos | linhas de total/rodapé sem nome | totais e células avulsas | Ignoradas |
 
-Não há recálculo de reservas importadas com o preço novo. A tabela comercial nova é usada apenas
-em reservas manuais, ou em um recálculo explícito de reserva histórica (com motivo e auditoria).
+O importador não cria reserva apenas porque a coluna de nome contém texto: valida convidados,
+total e estrutura da linha.
 
-## 3. Registros de demonstração que precisam de revisão
+## 4. Valores e pagamentos
 
-Estes registros vieram do protótipo e servem apenas para validar a interface. Ainda assim, seguem
-as pendências que o sistema sinaliza:
+- Totais históricos são preservados em `total_cents`, sem recálculo pelo preço atual.
+- `VALOR PAGO` numérico positivo vira um lançamento `imported`; vazio ou texto não vira zero.
+- O saldo da planilha só é gravado em `legacy_due_cents` quando é numérico e reconcilia com
+  total − pago. Saldo textual, negativo ou contraditório fica nulo e recebe flag.
+- Datas e formas de pagamento não são inferidas do texto livre.
 
-| Registro | Hóspede | Evento | Total original | Pago | Saldo | Pendência |
-|---|---|---|---:|---:|---:|---|
-| N-001 | Maria Vanessa de Souza | Natal | R$ 2.343,12 | R$ 1.171,56 | R$ 1.171,56 | Valor histórico acima da tabela nova (R$ 2.241,25); pagamento parcial; conferir data do pagamento |
-| N-002 | Fabio M. Malagó | Natal | R$ 2.343,12 | R$ 1.171,56 | R$ 1.171,56 | Mesmo caso do N-001 |
-| N-003 | Ana Paula Braga | Natal | R$ 1.793,00 | R$ 1.793,00 | R$ 0,00 | Sem número de reserva; observação “Lançado na avulsa”; confirmar vínculo |
-| R-001 | Reinaldo Bento Lima | Réveillon | R$ 2.178,00 | R$ 1.089,00 | R$ 1.089,00 | Pagamento parcial; conferir data e forma |
-| R-002 | Sarah Sztulman | Réveillon | R$ 1.089,00 | R$ 1.089,00 | R$ 0,00 | Sem pendência financeira; conferir telefone |
-| R-003 | David Pelissari | Réveillon | R$ 2.178,00 | R$ 2.178,00 | R$ 0,00 | Sem telefone e sem número de reserva; confirmar identidade e origem “avulsa” |
-
-Observações:
-
-- As datas de pagamento dos registros históricos de demonstração foram presumidas a partir da data
-  do registro. As planilhas não trazem uma coluna de data de pagamento.
-- N-001 e N-002 usam os preços antigos (R$ 937,25 adulto e R$ 468,62 criança). O valor original foi
-  mantido; a diferença para a tabela nova é apenas informativa.
-- Nenhum texto “aguardando pgto” aparece nesses seis registros. Quando aparecer no arquivo real, a
-  linha será marcada como `Revisar` e ficará sem lançamento automático de pagamento.
-
-## 4. Validações aplicadas na pré-visualização
-
-| Situação | Classificação | Ação padrão |
+| Situação na planilha | Flag | Ação |
 |---|---|---|
-| Nome, valores e convidados consistentes | Pronto | Selecionada |
-| Pagamento vazio | Revisar | Selecionada, sem lançamento automático |
-| Pagamento em texto (“aguardando pgto”) | Revisar | Selecionada, sem lançamento automático |
-| Saldo informado diferente de total − pago | Revisar | Mantém saldo original para conferência |
-| Linha de lista de espera | Revisar | Importada como lista de espera; não entra no ranking por padrão |
-| Funcionário desconhecido | Informativo | Será criado no cadastro |
-| Numeração de reserva repetida | Duplicado | Não selecionada |
-| Mesmo nome + evento + valor | Duplicado | Não selecionada |
-| Total em branco ou não numérico | Erro | Bloqueada |
-| Sem convidados | Erro | Bloqueada |
-| Total zero com adultos/crianças pagantes | Erro | Bloqueada |
+| Pagamento vazio | `pagamento_vazio` | Revisar; sem lançamento |
+| Pagamento em texto | `pagamento_texto` | Revisar; sem lançamento |
+| Saldo em texto (`aguardando pgto`) | `saldo_texto` | Revisar; saldo legado nulo |
+| Saldo ≠ total − pago | `saldo_divergente` | Revisar; saldo legado nulo |
+| Vários códigos na mesma célula | `multiplos_codigos_reserva` | Revisar; nenhum código concatenado |
+| Total histórico ≠ tabela vigente | `historical_price_differs_from_current` | Informativo; valor original mantido |
+| Funcionário vazio | `funcionario_vazio` | Importa sem responsável (`employee_id` nulo) |
+| Nome de funcionário fora do cadastro | `funcionario_nao_vinculado` | Revisar; sem vínculo |
 
-O servidor repete a validação e a checagem de duplicidade, mesmo que o cliente tenha sido
-manipulado. A importação registra um lote em `import_batches` com totais, revisões, erros e
-duplicidades.
+## 5. Funcionários
 
-## 5. Pendências comerciais que impedem automações adicionais
+Variações normalizadas por mapa explícito em `lib/domain/employees.ts`:
+`CAIO`→Caio, `BRUNA`→Bruna, `GABRIEL RSVAS`→Gabriel, `Leandro `→Leandro, `Jose Maria`→José Maria.
+Reservas sem funcionário ficam com `employee_id = null` (migration 0002) e nenhuma pessoa é
+atribuída por suposição. Nomes desconhecidos não são criados automaticamente.
+
+## 6. Preço de Natal — decisão da gestão
+
+O preço vigente de Natal permanece o do Supabase: R$ 896,50 adulto e R$ 448,25 criança.
+Nenhum preço de evento foi alterado. As reservas de Natal importadas preservam os totais do
+Excel e recebem a flag informativa de divergência de preço histórico.
+
+## 7. Migration 0002
+
+`supabase/migrations/0002_historical_import_support.sql` contém:
+
+- `employee_id` anulável em `reservations`;
+- índice único por origem da importação;
+- função `import_reservations_batch`, que grava reservas, pagamentos, lote e auditoria na mesma
+  transação.
+
+**A migration ainda não foi executada no projeto Supabase.** Aplicar primeiro em staging e
+validar backup/rollback. A importação em Supabase usa **somente** a função transacional
+`import_reservations_batch`: não existe caminho REST alternativo. Se a migration não estiver
+aplicada, a tela retorna um erro explícito (HTTP 503) informando que a migration 0002 precisa ser
+executada, e nenhum dado é gravado. Aplicar a migration antes de publicar a aplicação.
+
+## 8. Pendências comerciais
 
 1. Os preços incluem taxas? Existe taxa adicional por pessoa?
 2. O valor de criança de 7–12 anos é sempre exatamente 50% do adulto?
 3. Qual é a regra oficial para classificar linhas incompletas e textos livres de pagamento?
-4. O desconto de 15% de hospedagem pode afetar o valor registrado da ceia? Os materiais dizem que
-   o desconto é sobre a diária; o sistema não aplica à ceia.
-
-Enquanto essas respostas não existirem, o sistema não inventa taxas nem altera valores
-historicamente registrados.
-
-## 6. Como reproduzir os testes da importação
-
-```bash
-npm test
-```
-
-Os testes em `tests/import.test.ts` criam planilhas XLSX em memória com:
-
-- valores em formato brasileiro (`R$ 2.343,12`);
-- pagamento em texto (“aguardando pgto”);
-- pagamento vazio;
-- duplicidade de número de reserva;
-- total em branco e linha sem convidados.
-
-Os testes em `tests/store.test.ts` confirmam que uma importação histórica preserva o total antigo,
-cria o lançamento de pagamento importado e ignora uma segunda tentativa duplicada.
+4. O desconto de 15% de hospedagem pode afetar o valor da ceia? (Materiais indicam que é somente
+   sobre a diária; o sistema não aplica à ceia.)

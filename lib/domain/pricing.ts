@@ -139,6 +139,34 @@ export function sortReservationsNewestFirst(
   });
 }
 
+/**
+ * Desempenho por funcionário. A interface não exibe o ranking nesta fase,
+ * mas o cálculo permanece no domínio para reutilização e conferência.
+ * Exclui canceladas e, por padrão, lista de espera.
+ */
+export function rankEmployeesByReservations(
+  reservations: Pick<ReservationView, 'employeeId' | 'totalCents' | 'canceledAt' | 'waitlist'>[],
+  employees: EmployeeRecord[],
+  options: { includeWaitlist?: boolean } = {},
+) {
+  return employees
+    .filter((employee) => employee.active)
+    .map((employee) => {
+      const rows = reservations.filter(
+        (reservation) =>
+          reservation.employeeId === employee.id &&
+          !reservation.canceledAt &&
+          (options.includeWaitlist || !reservation.waitlist),
+      );
+      return {
+        employee,
+        count: rows.length,
+        revenue: rows.reduce((sum, reservation) => sum + reservation.totalCents, 0),
+      };
+    })
+    .sort((a, b) => b.count - a.count || b.revenue - a.revenue);
+}
+
 /** Formata centavos como moeda brasileira. */
 export function formatMoney(cents: number): string {
   return (Math.round(cents) / 100).toLocaleString('pt-BR', {

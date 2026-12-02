@@ -132,7 +132,6 @@ export const importRowSchema = z
 export const importCommitSchema = z.object({
   fileName: z.string().trim().min(1).max(240),
   eventId: z.string().uuid(),
-  defaultEmployeeId: z.string().uuid(),
   rows: z.array(importRowSchema).min(1, 'Selecione ao menos uma linha para importar.').max(2000),
   skippedRows: z.number().int().min(0).max(100_000).default(0),
   reviewRows: z.number().int().min(0).max(100_000).default(0),

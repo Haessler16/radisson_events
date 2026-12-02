@@ -131,7 +131,6 @@ export default function ImportPage() {
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [eventId, setEventId] = useState('');
-  const [defaultEmployeeId, setDefaultEmployeeId] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -140,14 +139,8 @@ export default function ImportPage() {
   const [overrides, setOverrides] = useState<Record<string, number>>({});
 
   const events = data?.events ?? [];
-  const employees = data?.employees ?? [];
   const selectedEvent =
     events.find((event) => event.id === eventId) ?? events[0] ?? null;
-  const defaultEmployee =
-    employees.find((employee) => employee.id === defaultEmployeeId) ??
-    employees.find((employee) => employee.active) ??
-    employees[0] ??
-    null;
   const summary = preview ? previewSummary(preview.rows) : null;
   const visibleRows = useMemo(() => {
     if (!preview) return [];
@@ -168,7 +161,6 @@ export default function ImportPage() {
       const index = buildExistingImportIndex(data.reservations, data.employees);
       const parsed = parseImportSheet(arrayBuffer, file.name, index, {
         eventName: overrideEventName,
-        defaultEmployeeName: defaultEmployee?.name,
       });
       setBuffer(arrayBuffer);
       setPreview(parsed);
@@ -176,7 +168,6 @@ export default function ImportPage() {
       setOverrides({});
       const event = events.find((item) => item.name === parsed.eventName) ?? events[0];
       setEventId(event?.id ?? '');
-      setDefaultEmployeeId(defaultEmployee?.id ?? '');
       if (parsed.rows.length === 0) {
         setError('Nenhuma linha de reserva foi reconhecida na primeira aba do arquivo.');
       }
@@ -199,7 +190,6 @@ export default function ImportPage() {
       const index = buildExistingImportIndex(data?.reservations ?? [], data?.employees ?? []);
       const parsed = parseImportSheet(buffer, preview.fileName, index, {
         eventName: event.name as 'Natal' | 'Réveillon',
-        defaultEmployeeName: defaultEmployee?.name,
         columnOverrides: overrides,
       });
       setPreview(parsed);
@@ -216,7 +206,6 @@ export default function ImportPage() {
       const index = buildExistingImportIndex(data?.reservations ?? [], data?.employees ?? []);
       const parsed = parseImportSheet(buffer, preview.fileName, index, {
         eventName: (selectedEvent?.name as 'Natal' | 'Réveillon') ?? preview.eventName,
-        defaultEmployeeName: defaultEmployee?.name,
         columnOverrides: nextOverrides,
       });
       setPreview(parsed);
@@ -229,20 +218,6 @@ export default function ImportPage() {
           : 'Não foi possível aplicar o mapeamento.',
       );
     }
-  }
-
-  function changeDefaultEmployee(nextId: string) {
-    setDefaultEmployeeId(nextId);
-    const employee = employees.find((item) => item.id === nextId);
-    if (!employee || !preview) return;
-    setPreview({
-      ...preview,
-      rows: preview.rows.map((row) =>
-        row.flags.includes('funcionario_vazio')
-          ? { ...row, employeeName: employee.name }
-          : row,
-      ),
-    });
   }
 
   function toggleRow(key: string) {
@@ -277,7 +252,7 @@ export default function ImportPage() {
   }
 
   async function commit() {
-    if (!preview || !selectedEvent || !defaultEmployee) return;
+    if (!preview || !selectedEvent) return;
     const rows = preview.rows.filter(
       (row) => row.selected && row.severity !== 'error',
     );
@@ -291,7 +266,6 @@ export default function ImportPage() {
       const response = await mutate<CommitResponse>('/api/import', 'POST', {
         fileName: preview.fileName,
         eventId: selectedEvent.id,
-        defaultEmployeeId: defaultEmployee.id,
         rows: rows.map((row) => ({
           rowNumber: row.rowNumber,
           sheetName: row.sheetName,
@@ -462,23 +436,9 @@ export default function ImportPage() {
                 Detectado no arquivo: <b>{preview.eventName}</b>
               </p>
             </div>
-            <div>
-              <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
-                Funcionário padrão para linhas sem responsável
-              </label>
-              <select
-                className="field"
-                value={defaultEmployee?.id ?? ''}
-                onChange={(event) => changeDefaultEmployee(event.target.value)}
-              >
-                {employees
-                  .filter((employee) => employee.active)
-                  .map((employee) => (
-                    <option key={employee.id} value={employee.id}>
-                      {employee.name}
-                    </option>
-                  ))}
-              </select>
+            <div className="text-[10px] text-[#999386] self-end pb-1 leading-relaxed">
+              Linhas sem funcionário ficam sem vínculo (não são atribuídas a ninguém por
+              suposição). Nomes fora do cadastro são sinalizados para revisão manual.
             </div>
           </div>
 
@@ -645,7 +605,7 @@ export default function ImportPage() {
                         <td className="whitespace-nowrap">
                           {row.legacyDueCents === null ? '—' : formatMoney(row.legacyDueCents)}
                         </td>
-                        <td>{row.employeeName || defaultEmployee?.name || '—'}</td>
+                        <td>{row.employeeName || 'Sem responsável'}</td>
                         <td className="max-w-[280px]">
                           <span className={`pill ${SEVERITY_STYLE[row.severity]}`}>
                             {SEVERITY_LABEL[row.severity]}

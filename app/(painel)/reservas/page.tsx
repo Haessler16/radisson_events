@@ -9,6 +9,7 @@ import { ReservationTable } from '@/components/reservations/reservation-table';
 import { ReservationModal } from '@/components/reservations/reservation-modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import type { ReservationView } from '@/lib/domain/types';
+import { needsReview } from '@/lib/domain/flags';
 
 const STATUSES = [
   'Aguardando pagamento',
@@ -17,20 +18,6 @@ const STATUSES = [
   'Cancelado',
   'Lista de espera',
 ] as const;
-
-function reviewFlag(reservation: ReservationView): boolean {
-  return reservation.dataQualityFlags.some((flag) =>
-    [
-      'pagamento_vazio',
-      'pagamento_texto',
-      'saldo_divergente',
-      'sem_convidados',
-      'total_vazio',
-      'telefone_vazio',
-      'reserva_sem_codigo',
-    ].includes(flag),
-  );
-}
 
 export default function ReservationsPage() {
   const { data } = useApp();
@@ -64,7 +51,7 @@ export default function ReservationsPage() {
       if (eventId !== 'all' && reservation.eventId !== eventId) return false;
       if (employeeId !== 'all' && reservation.employeeId !== employeeId) return false;
       if (status !== 'all' && reservation.status !== status) return false;
-      if (reviewOnly && !reviewFlag(reservation)) return false;
+      if (reviewOnly && !needsReview(reservation)) return false;
       const day = reservation.createdAt.slice(0, 10);
       if (from && day < from) return false;
       if (to && day > to) return false;
@@ -106,10 +93,13 @@ export default function ReservationsPage() {
 
       <div className="panel p-4 mb-4">
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          <div className="relative xl:col-span-2">
-            <Search size={15} className="absolute left-3 top-3.5 text-[#aaa394]" />
+          <div className="relative xl:col-span-2 min-w-0">
+            <Search
+              size={16}
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#aaa394]"
+            />
             <input
-              className="field pl-9"
+              className="field min-w-0 pl-11 text-sm"
               placeholder="Buscar por hóspede, telefone, reserva ou funcionário..."
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -117,7 +107,7 @@ export default function ReservationsPage() {
             />
           </div>
           <select
-            className="field"
+            className="field min-w-0 text-sm"
             value={eventId}
             onChange={(event) => setEventId(event.target.value)}
             aria-label="Filtrar por evento"
@@ -130,7 +120,7 @@ export default function ReservationsPage() {
             ))}
           </select>
           <select
-            className="field"
+            className="field min-w-0 text-sm"
             value={employeeId}
             onChange={(event) => setEmployeeId(event.target.value)}
             aria-label="Filtrar por funcionário"
@@ -143,7 +133,7 @@ export default function ReservationsPage() {
             ))}
           </select>
           <select
-            className="field"
+            className="field min-w-0 text-sm"
             value={status}
             onChange={(event) => setStatus(event.target.value)}
             aria-label="Filtrar por status"
@@ -155,15 +145,25 @@ export default function ReservationsPage() {
               </option>
             ))}
           </select>
-          <div>
+          <div className="min-w-0">
             <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
               Período — de
             </label>
-            <input type="date" className="field" value={from} onChange={(event) => setFrom(event.target.value)} />
+            <input
+              type="date"
+              className="field text-sm"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+            />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">até</label>
-            <input type="date" className="field" value={to} onChange={(event) => setTo(event.target.value)} />
+            <input
+              type="date"
+              className="field text-sm"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+            />
           </div>
           <label className="flex items-center gap-2 text-xs">
             <input

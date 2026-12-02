@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
-  ArrowUpRight,
   CalendarDays,
+  Info,
   Plus,
   TrendingUp,
   Users,
@@ -19,22 +19,11 @@ import { ReservationTable } from '@/components/reservations/reservation-table';
 import { ReservationModal } from '@/components/reservations/reservation-modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatMoney } from '@/lib/domain/pricing';
-import type { ReservationView } from '@/lib/domain/types';
-
-function reviewFlag(reservation: ReservationView): boolean {
-  return reservation.dataQualityFlags.some((flag) =>
-    ['pagamento_vazio', 'pagamento_texto', 'saldo_divergente', 'sem_convidados', 'total_vazio'].includes(
-      flag,
-    ),
-  );
-}
+import { needsReview } from '@/lib/domain/flags';
 
 export default function DashboardPage() {
   const { data, loading } = useApp();
   const [eventId, setEventId] = useState('all');
-  const [employeeId, setEmployeeId] = useState('all');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
   const [includeWaitlist, setIncludeWaitlist] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -45,13 +34,9 @@ export default function DashboardPage() {
       if (reservation.canceledAt) return false;
       if (!includeWaitlist && reservation.waitlist) return false;
       if (eventId !== 'all' && reservation.eventId !== eventId) return false;
-      if (employeeId !== 'all' && reservation.employeeId !== employeeId) return false;
-      const day = reservation.createdAt.slice(0, 10);
-      if (from && day < from) return false;
-      if (to && day > to) return false;
       return true;
     });
-  }, [data?.reservations, eventId, employeeId, from, to, includeWaitlist]);
+  }, [data?.reservations, eventId, includeWaitlist]);
 
   const totals = useMemo(() => {
     const people = filtered.reduce(
@@ -70,7 +55,7 @@ export default function DashboardPage() {
       total: filtered.reduce((sum, reservation) => sum + reservation.totalCents, 0),
       paid: filtered.reduce((sum, reservation) => sum + reservation.paidCents, 0),
       balance: filtered.reduce((sum, reservation) => sum + reservation.balanceCents, 0),
-      review: filtered.filter(reviewFlag).length,
+      review: filtered.filter(needsReview).length,
     };
   }, [filtered]);
 
@@ -87,20 +72,6 @@ export default function DashboardPage() {
     });
   }, [data?.events, filtered]);
 
-  const ranking = useMemo(() => {
-    return (data?.employees ?? [])
-      .filter((employee) => employee.active)
-      .map((employee) => {
-        const rows = filtered.filter((reservation) => reservation.employeeId === employee.id);
-        return {
-          employee,
-          count: rows.length,
-          revenue: rows.reduce((sum, reservation) => sum + reservation.totalCents, 0),
-        };
-      })
-      .sort((a, b) => b.count - a.count || b.revenue - a.revenue);
-  }, [data?.employees, filtered]);
-
   const editing = editingId
     ? (data?.reservations.find((reservation) => reservation.id === editingId) ?? null)
     : null;
@@ -111,7 +82,6 @@ export default function DashboardPage() {
     );
   }
 
-  const maxRanking = Math.max(1, ranking[0]?.count ?? 0);
   const paymentRate = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
 
   return (
@@ -123,7 +93,7 @@ export default function DashboardPage() {
             Celebrações especiais<span className="text-[#a28b63]">.</span>
           </>
         }
-        subtitle="Acompanhe reservas, pessoas, faturamento e desempenho da equipe. Canceladas não entram nos indicadores."
+        subtitle="Acompanhe reservas, pessoas, faturamento e pendências de dados. Canceladas não entram nos indicadores."
         actions={
           <button
             className="btn-primary flex items-center justify-center gap-2"
@@ -138,10 +108,14 @@ export default function DashboardPage() {
       />
 
       <div className="panel p-4 mb-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
-          <div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="min-w-0">
             <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">Evento</label>
-            <select className="field" value={eventId} onChange={(event) => setEventId(event.target.value)}>
+            <select
+              className="field min-w-0"
+              value={eventId}
+              onChange={(event) => setEventId(event.target.value)}
+            >
               <option value="all">Todos os eventos</option>
               {data.events.map((event) => (
                 <option key={event.id} value={event.id}>
@@ -150,45 +124,33 @@ export default function DashboardPage() {
               ))}
             </select>
           </div>
-          <div>
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
-              Funcionário
-            </label>
-            <select
-              className="field"
-              value={employeeId}
-              onChange={(event) => setEmployeeId(event.target.value)}
-            >
-              <option value="all">Todos</option>
-              {data.employees.map((employee) => (
-                <option key={employee.id} value={employee.id}>
-                  {employee.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
-              Período — de
-            </label>
-            <input type="date" className="field" value={from} onChange={(event) => setFrom(event.target.value)} />
-          </div>
-          <div>
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">até</label>
-            <input type="date" className="field" value={to} onChange={(event) => setTo(event.target.value)} />
-          </div>
-          <label className="flex items-end gap-2 text-xs pb-2.5">
+          <label className="group relative flex min-w-0 cursor-pointer items-center gap-2.5 self-end rounded-[10px] border border-[#e8e4da] bg-white px-3 py-2.5 text-xs text-[#5d584d] sm:min-h-[42px]">
             <input
               type="checkbox"
+              className="peer sr-only"
               checked={includeWaitlist}
               onChange={(event) => setIncludeWaitlist(event.target.checked)}
+              aria-describedby="waitlist-help"
             />
-            Incluir lista de espera
+            <span
+              aria-hidden
+              className="relative h-5 w-9 shrink-0 rounded-full bg-[#e8e4da] transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-[#897653] peer-checked:after:translate-x-4"
+            />
+            <span className="min-w-0">Incluir lista de espera</span>
+            <Info size={14} aria-hidden className="ml-auto shrink-0 text-[#aaa394]" />
+            <span
+              id="waitlist-help"
+              role="tooltip"
+              className="pointer-events-none absolute left-0 top-full z-30 mt-2 w-72 rounded-lg bg-[#2f2c25] px-3 py-2 text-[10px] leading-relaxed text-[#f7f6f2] opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              As reservas em lista de espera ficam fora dos indicadores por padrão. Ative para
+              incluí-las nos totais, no resumo por evento e na tabela.
+            </span>
           </label>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3 mb-4">
         <StatCard
           label="Reservas válidas"
           value={String(totals.reservations)}
@@ -217,9 +179,16 @@ export default function DashboardPage() {
         <StatCard
           label="Saldo pendente"
           value={formatMoney(totals.balance)}
-          sub={totals.review > 0 ? `${totals.review} registro(s) para revisar` : 'Nenhuma pendência de dados'}
+          sub="Total previsto menos recebido"
           icon={CalendarDays}
-          tone={totals.review > 0 ? 'amber' : 'gold'}
+          tone="gold"
+        />
+        <StatCard
+          label="Itens em revisão"
+          value={String(totals.review)}
+          sub={totals.review > 0 ? 'Pagamento ou saldo a conferir' : 'Nenhuma pendência de dados'}
+          icon={AlertTriangle}
+          tone={totals.review > 0 ? 'amber' : 'green'}
         />
       </div>
 
@@ -237,7 +206,7 @@ export default function DashboardPage() {
         </Link>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[1.45fr_1fr] gap-4 mb-4">
+      <div className="mb-4">
         <div className="panel p-5 md:p-6">
           <div className="flex justify-between items-start mb-5">
             <div>
@@ -283,48 +252,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="panel p-5 md:p-6">
-          <div className="eyebrow">DESEMPENHO DA EQUIPE</div>
-          <h2 className="font-semibold mt-1 mb-1">Ranking de reservas</h2>
-          <p className="text-[10px] text-[#999386] mb-5">
-            Exclui canceladas e, por padrão, lista de espera.
-          </p>
-          <div className="space-y-4">
-            {ranking.slice(0, 6).map(({ employee, count, revenue }, index) => (
-              <div key={employee.id}>
-                <div className="flex justify-between items-center mb-2 gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                        index === 0
-                          ? 'bg-[#eee6d7] text-[#806a45]'
-                          : 'bg-[#f3f2ed] text-[#8e897d]'
-                      }`}
-                    >
-                      {index + 1}
-                    </span>
-                    <span className="text-xs font-semibold">{employee.name}</span>
-                  </div>
-                  <span className="text-xs text-[#8c867a] whitespace-nowrap">
-                    {count} reservas · {formatMoney(revenue)}
-                  </span>
-                </div>
-                <div className="h-1.5 bg-[#f1efe9] rounded-full overflow-hidden ml-8">
-                  <div
-                    className="h-full bg-[#a08a63] rounded-full"
-                    style={{ width: `${Math.max(2, (count / maxRanking) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <Link
-            href="/funcionarios"
-            className="text-xs text-[#8b7652] mt-6 flex items-center gap-1 hover:underline"
-          >
-            Ver equipe completa <ArrowUpRight size={13} />
-          </Link>
-        </div>
       </div>
 
       <div className="panel overflow-hidden">

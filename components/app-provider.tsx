@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { usePathname } from 'next/navigation';
 import type { Actor, DataSnapshot } from '@/lib/domain/types';
 import { ApiError, apiFetch } from '@/lib/client-api';
 import { PinGate } from './pin-gate';
@@ -65,6 +66,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const actorIdRef = useRef('');
   const dataRef = useRef<DataSnapshot | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
+  const loadPromiseRef = useRef<Promise<void> | null>(null);
+  const pendingLoadRef = useRef<Promise<void> | null>(null);
+  const loadStateRef = useRef<(silent?: boolean) => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
     sessionRef.current = session;
@@ -89,27 +93,61 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.location.href = '/login';
   }, []);
 
-  const loadState = useCallback(async (silent = false) => {
-    if (!silent) setRefreshing(true);
-    try {
-      const snapshot = await apiFetch<DataSnapshot & { store: string }>('/api/state');
-      setData(snapshot);
-      setError(null);
-    } catch (requestError) {
-      if (requestError instanceof ApiError && requestError.status === 401) {
-        setSession((current) => (current ? { ...current, authenticated: false } : current));
-        setData(null);
-        if (SUPABASE_AUTH) redirectToLogin();
-      } else {
-        const message =
-          requestError instanceof Error ? requestError.message : 'Falha ao carregar os dados.';
-        setError(message);
-        if (!silent) notify(message, 'error');
+  const performLoad = useCallback(
+    async (silent: boolean): Promise<void> => {
+      if (!silent) setRefreshing(true);
+      try {
+        const snapshot = await apiFetch<DataSnapshot & { store: string }>('/api/state');
+        setData(snapshot);
+        setError(null);
+      } catch (requestError) {
+        if (requestError instanceof ApiError && requestError.status === 401) {
+          setSession((current) => (current ? { ...current, authenticated: false } : current));
+          setData(null);
+          if (SUPABASE_AUTH) redirectToLogin();
+        } else {
+          const message =
+            requestError instanceof Error ? requestError.message : 'Falha ao carregar os dados.';
+          setError(message);
+          if (!silent) notify(message, 'error');
+        }
+      } finally {
+        setRefreshing(false);
       }
-    } finally {
-      setRefreshing(false);
-    }
-  }, [notify, redirectToLogin]);
+    },
+    [notify, redirectToLogin],
+  );
+
+  const loadState = useCallback(
+    (silent = false): Promise<void> => {
+      // Evita requisições concorrentes entre polling, foco, rota e mutações.
+      if (!loadPromiseRef.current) {
+        const task = performLoad(silent);
+        loadPromiseRef.current = task.finally(() => {
+          loadPromiseRef.current = null;
+        });
+        return loadPromiseRef.current;
+      }
+
+      // Já existe uma leitura em voo. Ela pode ter começado antes de uma mutação,
+      // então agendamos UMA recarga posterior (compartilhada por quem pedir agora).
+      // Assim a mutação não reutiliza uma resposta potencialmente velha.
+      if (!pendingLoadRef.current) {
+        pendingLoadRef.current = loadPromiseRef.current
+          .catch(() => undefined)
+          .then(() => {
+            pendingLoadRef.current = null;
+            return loadStateRef.current(silent);
+          });
+      }
+      return pendingLoadRef.current;
+    },
+    [performLoad],
+  );
+
+  useEffect(() => {
+    loadStateRef.current = loadState;
+  }, [loadState]);
 
   const bootstrap = useCallback(async () => {
     setLoading(true);
@@ -133,6 +171,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Ao trocar de aba/rota, atualiza silenciosamente sem esperar o polling.
+  const pathname = usePathname();
+  const lastPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (lastPathnameRef.current === pathname) return;
+    lastPathnameRef.current = pathname;
+    if (sessionRef.current?.authenticated) void loadState(true);
+  }, [pathname, loadState]);
 
   useEffect(() => {
     if (!session?.authenticated) return;

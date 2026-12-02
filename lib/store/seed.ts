@@ -354,7 +354,7 @@ export function buildSnapshot(data: StoreData): DataSnapshot {
       reservation,
       data.payments,
       eventById.get(reservation.eventId),
-      employeeById.get(reservation.employeeId),
+      reservation.employeeId ? employeeById.get(reservation.employeeId) : undefined,
     ),
   );
   return {

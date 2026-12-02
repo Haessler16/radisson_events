@@ -34,7 +34,7 @@ export type EmployeeRecord = {
 export type ReservationRecord = {
   id: string;
   eventId: string;
-  employeeId: string;
+  employeeId: string | null;
   guestName: string;
   phone: string;
   bookingCode: string;
@@ -169,7 +169,6 @@ export type ImportRowPayload = {
 export type ImportCommitInput = {
   fileName: string;
   eventId: string;
-  defaultEmployeeId: string;
   rows: ImportRowPayload[];
   skippedRows: number;
   reviewRows: number;

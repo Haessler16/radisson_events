@@ -44,7 +44,7 @@ export function toReservation(row: Row): ReservationRecord {
   return {
     id: str(row.id),
     eventId: str(row.event_id),
-    employeeId: str(row.employee_id),
+    employeeId: nullableStr(row.employee_id),
     guestName: str(row.guest_name),
     phone: str(row.phone),
     bookingCode: str(row.booking_code),

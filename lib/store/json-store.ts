@@ -12,6 +12,7 @@ import type {
 import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
+import { normalizeEmployeeKey } from '../domain/employees.ts';
 import type {
   CreatePaymentInput,
   CreateReservationInput,
@@ -89,14 +90,6 @@ function findReservation(data: StoreData, id: string) {
   const index = data.reservations.findIndex((item) => item.id === id);
   if (index < 0) throw new AppError('Reserva não encontrada.', 404);
   return { reservation: data.reservations[index], index };
-}
-
-function normalizeEmployeeName(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
 }
 
 function validateCounts(adults: number, children: number, courtesy: number): void {
@@ -407,7 +400,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const trimmed = name.trim();
-      if (data.employees.some((employee) => normalizeEmployeeName(employee.name) === normalizeEmployeeName(trimmed))) {
+      if (data.employees.some((employee) => normalizeEmployeeKey(employee.name) === normalizeEmployeeKey(trimmed))) {
         throw new AppError('Já existe um funcionário com esse nome.', 409);
       }
       const employee = {
@@ -452,7 +445,7 @@ export class JsonStore implements DataStore {
         data.employees.some(
           (employee, employeeIndex) =>
             employeeIndex !== index &&
-            normalizeEmployeeName(employee.name) === normalizeEmployeeName(updated.name),
+            normalizeEmployeeKey(employee.name) === normalizeEmployeeKey(updated.name),
         )
       ) {
         throw new AppError('Já existe um funcionário com esse nome.', 409);
@@ -505,9 +498,8 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       findEvent(data, input.eventId);
-      const defaultEmployee = findEmployee(data, input.defaultEmployeeId);
       const employeeByName = new Map(
-        data.employees.map((employee) => [normalizeEmployeeName(employee.name), employee]),
+        data.employees.map((employee) => [normalizeEmployeeKey(employee.name), employee]),
       );
       const createdEmployees: string[] = [];
       const duplicates: ImportCommitResult['duplicates'] = [];
@@ -525,9 +517,32 @@ export class JsonStore implements DataStore {
             `${reservation.eventId}|${reservation.guestName.toLowerCase().trim()}|${reservation.totalCents}`,
         ),
       );
+      const sourceKeys = new Set(
+        data.reservations
+          .filter(
+            (reservation) =>
+              reservation.source === 'import' &&
+              reservation.sourceFile &&
+              reservation.sourceSheet &&
+              reservation.sourceRow !== null,
+          )
+          .map(
+            (reservation) =>
+              `${reservation.eventId}|${reservation.sourceFile}|${reservation.sourceSheet}|${reservation.sourceRow}`,
+          ),
+      );
 
       for (const row of input.rows) {
         validateCounts(row.adults, row.children, row.courtesy);
+        const sourceKey = `${input.eventId}|${input.fileName}|${row.sheetName}|${row.rowNumber}`;
+        if (sourceKeys.has(sourceKey)) {
+          duplicates.push({
+            rowNumber: row.rowNumber,
+            guestName: row.guestName,
+            reason: 'Linha já importada deste arquivo, aba e linha.',
+          });
+          continue;
+        }
         const bookingKey = row.bookingCode.replace(/\D/g, '');
         const nameKey = `${input.eventId}|${row.guestName.toLowerCase().trim()}|${row.totalCents}`;
         if (bookingKey && existingBookings.has(bookingKey)) {
@@ -547,24 +562,15 @@ export class JsonStore implements DataStore {
           continue;
         }
 
-        let employee = employeeByName.get(normalizeEmployeeName(row.employeeName));
-        if (!employee) {
-          employee = {
-            id: randomUUID(),
-            name: row.employeeName.trim() || defaultEmployee.name,
-            active: true,
-            createdAt: now,
-          };
-          data.employees.push(employee);
-          employeeByName.set(normalizeEmployeeName(employee.name), employee);
-          createdEmployees.push(employee.name);
-        }
+        const employee = row.employeeName
+          ? employeeByName.get(normalizeEmployeeKey(row.employeeName))
+          : undefined;
 
         const reservationId = randomUUID();
         const reservation: ReservationRecord = {
           id: reservationId,
           eventId: input.eventId,
-          employeeId: employee.id,
+          employeeId: employee?.id ?? null,
           guestName: row.guestName.trim(),
           phone: row.phone.trim(),
           bookingCode: row.bookingCode.trim(),
@@ -605,6 +611,7 @@ export class JsonStore implements DataStore {
           });
         }
         if (bookingKey) existingBookings.add(bookingKey);
+        sourceKeys.add(sourceKey);
         existingNames.add(nameKey);
         imported += 1;
       }

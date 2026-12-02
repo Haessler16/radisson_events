@@ -3,22 +3,8 @@
 import { AlertTriangle, Pencil, ShieldAlert } from 'lucide-react';
 import type { ReservationView } from '@/lib/domain/types';
 import { formatMoney } from '@/lib/domain/pricing';
+import { needsReview } from '@/lib/domain/flags';
 import { StatusPill } from '../ui/status-pill';
-
-function needsReview(reservation: ReservationView): boolean {
-  return reservation.dataQualityFlags.some((flag) =>
-    [
-      'pagamento_vazio',
-      'pagamento_texto',
-      'saldo_divergente',
-      'sem_convidados',
-      'total_vazio',
-      'telefone_vazio',
-      'reserva_sem_codigo',
-      'carga_inicial',
-    ].includes(flag),
-  );
-}
 
 export function ReservationTable({
   items,

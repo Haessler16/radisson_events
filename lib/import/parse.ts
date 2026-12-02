@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { ImportRowPayload } from '../domain/types';
+import { findEmployeeByImportName } from '../domain/employees.ts';
 
 export type ImportSeverity = 'ok' | 'review' | 'duplicate' | 'error';
 
@@ -184,8 +185,8 @@ function normalizeName(value: string): string {
   return normalizeText(value).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function normalizeBooking(value: string): string {
-  return (value.match(/\d{7,}/g) ?? []).join('');
+function extractBookingCodes(value: string): string[] {
+  return [...new Set(value.match(/\d{7,}/g) ?? [])];
 }
 
 function severityRank(severity: ImportSeverity): number {
@@ -201,7 +202,6 @@ export function parseImportSheet(
   fileName: string,
   existing: ExistingImportIndex,
   options: {
-    defaultEmployeeName?: string;
     eventName?: 'Natal' | 'Réveillon';
     columnOverrides?: Record<string, number>;
   } = {},
@@ -247,9 +247,7 @@ export function parseImportSheet(
   let waitlistMode = false;
   const seenBookings = new Set<string>();
   const seenNames = new Set<string>();
-  const employeeNames = new Set(
-    [...existing.employeeNames].map((name) => normalizeName(name)),
-  );
+  const knownEmployees = [...existing.employeeNames];
 
   if (headerRow === null) {
     warnings.push(
@@ -264,7 +262,8 @@ export function parseImportSheet(
     const occupancy = nonEmptyCount(row);
     const normalizedName = normalizeText(name);
 
-    if (!name || occupancy === 0) {
+    if (occupancy === 0) continue;
+    if (!name) {
       skippedRows += 1;
       continue;
     }
@@ -286,6 +285,13 @@ export function parseImportSheet(
       skippedRows += 1;
       continue;
     }
+    if (/(cancelou|cancelad[oa]|cancelamento)/.test(normalizedName) && occupancy <= 2) {
+      warnings.push(
+        `Linha ${rowNumber} ignorada: registro informativo de cancelamento, não é uma reserva.`,
+      );
+      skippedRows += 1;
+      continue;
+    }
 
     const totalCell = parseMoneyCell(row[columns.total]);
     const paidCell = columns.paid >= 0 ? parseMoneyCell(row[columns.paid]) : parseMoneyCell(null);
@@ -295,9 +301,17 @@ export function parseImportSheet(
     const courtesy = Math.max(0, Math.trunc(Number(row[columns.courtesy]) || 0));
     const stay = /^(sim|s|yes|true|1|x)$/i.test(cellText(row[columns.stay]));
     const bookingRaw = cellText(row[columns.booking]);
-    const bookingCode = normalizeBooking(bookingRaw);
+    const bookingCodes = extractBookingCodes(bookingRaw);
+    const bookingCode = bookingCodes.length === 1 ? bookingCodes[0] : '';
     const phone = cellText(row[columns.contact]);
-    const employeeName = cellText(row[columns.employee]) || options.defaultEmployeeName || '';
+    const rawEmployeeName = cellText(row[columns.employee]);
+    const matchedEmployee = rawEmployeeName
+      ? findEmployeeByImportName(
+          rawEmployeeName,
+          knownEmployees.map((employeeName) => ({ name: employeeName })),
+        )
+      : undefined;
+    const employeeName = matchedEmployee?.name ?? rawEmployeeName;
     const notes = bookingRaw;
     const issues: ImportIssue[] = [];
     const flags: string[] = [];
@@ -368,7 +382,21 @@ export function parseImportSheet(
       severity = worstSeverity(severity, 'error');
     }
 
-    if (
+    let legacyDueCents = dueCell.cents;
+    if (dueCell.hasText) {
+      issues.push({
+        level: 'warning',
+        message: `Saldo informado em texto: "${dueCell.raw}". Não será gravado como valor; revise manualmente.`,
+      });
+      flags.push('saldo_texto');
+      legacyDueCents = null;
+      severity = worstSeverity(severity, 'review');
+    } else if (dueCell.cents !== null && dueCell.cents < 0) {
+      issues.push({ level: 'warning', message: 'Saldo informado negativo na planilha.' });
+      flags.push('saldo_negativo');
+      legacyDueCents = null;
+      severity = worstSeverity(severity, 'review');
+    } else if (
       totalCell.cents !== null &&
       paidCell.cents !== null &&
       dueCell.cents !== null &&
@@ -376,14 +404,11 @@ export function parseImportSheet(
     ) {
       issues.push({
         level: 'warning',
-        message: `Saldo informado (${dueCell.raw}) difere de total menos pago. O saldo será recalculado; o valor original fica registrado.`,
+        message: `Saldo informado (${dueCell.raw}) difere de total menos pago. O valor contraditório não será gravado como saldo legado; revise antes de importar.`,
       });
       flags.push('saldo_divergente');
+      legacyDueCents = null;
       severity = worstSeverity(severity, 'review');
-    }
-
-    if (totalCell.cents !== null && totalCell.cents < 0) {
-      flags.push('total_negativo');
     }
 
     if (waitlistMode) {
@@ -398,16 +423,27 @@ export function parseImportSheet(
     if (!employeeName) {
       issues.push({
         level: 'warning',
-        message: 'Funcionário em branco. Será usado o responsável padrão selecionado.',
+        message:
+          'Funcionário em branco. A reserva será importada sem responsável (vínculo nulo), sem atribuição por suposição.',
       });
       flags.push('funcionario_vazio');
       severity = worstSeverity(severity, 'review');
-    } else if (!employeeNames.has(normalizeName(employeeName))) {
+    } else if (!matchedEmployee) {
       issues.push({
-        level: 'info',
-        message: `Funcionário "${employeeName}" não existe no cadastro e será criado na importação.`,
+        level: 'warning',
+        message: `Funcionário "${rawEmployeeName}" não encontrado no cadastro. A reserva ficará sem vínculo até revisão.`,
       });
-      flags.push('funcionario_novo');
+      flags.push('funcionario_nao_vinculado');
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (bookingCodes.length > 1) {
+      issues.push({
+        level: 'warning',
+        message: `A célula de observações contém ${bookingCodes.length} códigos de reserva. Nenhum foi concatenado; revise e preserve o texto original.`,
+      });
+      flags.push('multiplos_codigos_reserva');
+      severity = worstSeverity(severity, 'review');
     }
 
     if (bookingCode) {
@@ -447,7 +483,7 @@ export function parseImportSheet(
           level: 'info',
           message: `Valor histórico difere da tabela atual (${(expected / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). O valor original será preservado.`,
         });
-        flags.push('valor_historico');
+        flags.push('historical_price_differs_from_current');
       }
     }
 
@@ -466,7 +502,7 @@ export function parseImportSheet(
       courtesy,
       totalCents: totalCell.cents ?? 0,
       paidCents: paidCell.cents,
-      legacyDueCents: dueCell.cents,
+      legacyDueCents,
       notes,
       waitlist: waitlistMode,
       flags,
@@ -506,7 +542,7 @@ export function buildExistingImportIndex(
     employeeNames: new Set(employees.map((employee) => employee.name)),
   };
   for (const reservation of reservations) {
-    const booking = normalizeBooking(reservation.bookingCode);
+    const booking = extractBookingCodes(reservation.bookingCode)[0] ?? '';
     if (booking) index.bookingCodes.add(`${reservation.eventName}|${booking}`);
     index.nameEventTotals.add(
       `${reservation.eventName}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,

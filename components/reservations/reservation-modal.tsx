@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Loader2,
+  Minus,
   Plus,
   ShieldAlert,
   Trash2,
@@ -87,11 +88,17 @@ const FLAG_LABELS: Record<string, string> = {
   total_vazio: 'Valor total em branco na planilha',
   total_texto: 'Valor total em texto na planilha',
   saldo_divergente: 'Saldo informado difere do calculado',
+  saldo_texto: 'Saldo informado em texto na planilha',
+  saldo_negativo: 'Saldo negativo na planilha',
   sem_convidados: 'Nenhum convidado informado',
   total_zero_pagantes: 'Total zero com pagantes',
   lista_espera: 'Importado da lista de espera',
   funcionario_vazio: 'Funcionário não informado',
   funcionario_novo: 'Funcionário criado na importação',
+  funcionario_nao_vinculado: 'Funcionário fora do cadastro; sem vínculo',
+  funcionario_invalido: 'Identificador de funcionário inválido; sem vínculo',
+  multiplos_codigos_reserva: 'Vários códigos de reserva na mesma linha',
+  historical_price_differs_from_current: 'Valor histórico diferente da tabela atual',
   valor_historico: 'Valor histórico diferente da tabela atual',
   duplicado: 'Possível duplicidade',
   telefone_vazio: 'Telefone não informado',
@@ -454,18 +461,38 @@ export function ReservationModal({
                 <div className="rounded-xl border border-[#ebe8df] p-3" key={item.key}>
                   <div className="text-xs font-semibold">{item.label}</div>
                   <div className="text-[10px] text-[#999386]">{item.sub}</div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={200}
-                    inputMode="numeric"
-                    aria-label={`Quantidade — ${item.label}`}
-                    className="field mt-3 text-center"
-                    value={item.value}
-                    onChange={(eventInput) =>
-                      item.set(Math.max(0, Math.trunc(Number(eventInput.target.value) || 0)))
-                    }
-                  />
+                  <div className="mt-3 flex items-stretch overflow-hidden rounded-xl border border-[#e8e4da] bg-white focus-within:border-[#aa956f] focus-within:ring-[3px] focus-within:ring-[rgba(170,149,111,0.16)]">
+                    <button
+                      type="button"
+                      onClick={() => item.set(Math.max(0, item.value - 1))}
+                      disabled={item.value <= 0}
+                      aria-label={`Diminuir ${item.label}`}
+                      className="flex h-12 w-12 shrink-0 items-center justify-center text-[#8b7652] transition hover:bg-[#f6f2e9] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <Minus size={20} strokeWidth={2.5} />
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      inputMode="numeric"
+                      aria-label={`Quantidade — ${item.label}`}
+                      className="counter-input h-12 w-full min-w-0 border-0 bg-transparent text-center text-lg font-semibold text-[#28261f] outline-none"
+                      value={item.value}
+                      onChange={(eventInput) =>
+                        item.set(Math.max(0, Math.trunc(Number(eventInput.target.value) || 0)))
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => item.set(Math.min(200, item.value + 1))}
+                      disabled={item.value >= 200}
+                      aria-label={`Aumentar ${item.label}`}
+                      className="flex h-12 w-12 shrink-0 items-center justify-center text-[#8b7652] transition hover:bg-[#f6f2e9] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <Plus size={20} strokeWidth={2.5} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

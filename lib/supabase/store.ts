@@ -11,6 +11,7 @@ import type {
 import { buildSnapshot, type StoreData } from '../store/seed';
 import { AppError, makeAudit, requireReason, todayIsoDate } from '../store/audit';
 import { totalForCounts } from '../domain/pricing';
+import { normalizeEmployeeKey } from '../domain/employees';
 import type {
   CreatePaymentInput,
   CreateReservationInput,
@@ -23,7 +24,6 @@ import { SupabaseRest, eq, type SupabaseConfig } from './rest';
 import {
   auditToRow,
   employeeToRow,
-  importBatchToRow,
   infoBlockToRow,
   paymentToRow,
   reservationToRow,
@@ -499,179 +499,70 @@ export class SupabaseStore implements DataStore {
 
   async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
     await this.event(input.eventId);
-    const defaultEmployee = await this.employee(input.defaultEmployeeId);
     const employeeRows = await this.rest.select<Record<string, unknown>>('employees', 'select=*');
-    const employeeByName = new Map(
-      employeeRows.map(toEmployee).map((employee) => [normalizeName(employee.name), employee]),
-    );
-    const reservationRows = await this.rest.select<Record<string, unknown>>(
-      'reservations',
-      'select=id,booking_code,guest_name,total_cents,event_id',
-    );
-    const existingBookings = new Set<string>();
-    const existingNames = new Set<string>();
-    for (const row of reservationRows) {
-      const booking = String(row.booking_code ?? '').replace(/\D/g, '');
-      if (booking) existingBookings.add(booking);
-      existingNames.add(
-        `${String(row.event_id)}|${String(row.guest_name).toLowerCase().trim()}|${Number(row.total_cents)}`,
-      );
-    }
-
-    const createdEmployees: string[] = [];
-    const duplicates: ImportCommitResult['duplicates'] = [];
-    const createdReservationIds: string[] = [];
-    const createdEmployeeIds: string[] = [];
-    const createdPaymentIds: string[] = [];
-    const now = new Date().toISOString();
-    let batchId: string | null = null;
-    let auditId: string | null = null;
-    let imported = 0;
-
-    try {
-      for (const row of input.rows) {
-        validateCounts(row.adults, row.children, row.courtesy);
-        const bookingKey = row.bookingCode.replace(/\D/g, '');
-        const nameKey = `${input.eventId}|${row.guestName.toLowerCase().trim()}|${row.totalCents}`;
-        if (bookingKey && existingBookings.has(bookingKey)) {
-          duplicates.push({
-            rowNumber: row.rowNumber,
-            guestName: row.guestName,
-            reason: `Número de reserva ${bookingKey} já cadastrado.`,
-          });
-          continue;
-        }
-        if (existingNames.has(nameKey)) {
-          duplicates.push({
-            rowNumber: row.rowNumber,
-            guestName: row.guestName,
-            reason: 'Nome, evento e valor já cadastrados.',
-          });
-          continue;
-        }
-
-        let employee = employeeByName.get(normalizeName(row.employeeName));
-        if (!employee) {
-          employee = {
-            id: randomUUID(),
-            name: row.employeeName.trim() || defaultEmployee.name,
-            active: true,
-            createdAt: now,
-          };
-          await this.rest.insert('employees', employeeToRow(employee));
-          createdEmployeeIds.push(employee.id);
-          employeeByName.set(normalizeName(employee.name), employee);
-          createdEmployees.push(employee.name);
-        }
-
-        const reservation: ReservationRecord = {
-          id: randomUUID(),
-          eventId: input.eventId,
-          employeeId: employee.id,
-          guestName: row.guestName.trim(),
-          phone: row.phone.trim(),
-          bookingCode: row.bookingCode.trim(),
-          stay: row.stay,
-          adults: row.adults,
-          children: row.children,
-          courtesy: row.courtesy,
-          notes: row.notes.trim(),
-          totalCents: row.totalCents,
-          legacyDueCents: row.legacyDueCents,
-          isHistorical: true,
-          source: 'import',
-          sourceFile: input.fileName,
-          sourceSheet: row.sheetName,
-          sourceRow: row.rowNumber,
-          statusOverride: null,
-          statusOverrideReason: null,
-          waitlist: row.waitlist,
-          canceledAt: null,
-          canceledReason: null,
-          dataQualityFlags: row.flags,
-          createdByEmployeeId: actor.employeeId,
-          createdAt: now,
-          updatedAt: now,
-        };
-        await this.rest.insert('reservations', reservationToRow(reservation));
-        createdReservationIds.push(reservation.id);
-
-        if (row.paidCents !== null && row.paidCents > 0) {
-          const payment: PaymentRecord = {
-            id: randomUUID(),
-            reservationId: reservation.id,
-            amountCents: row.paidCents,
-            method: 'outro',
-            paidAt: todayIsoDate(),
-            note: 'Pagamento histórico importado da planilha.',
-            origin: 'imported',
-            createdByEmployeeId: actor.employeeId,
-            createdAt: now,
-          };
-          await this.rest.insert('payments', paymentToRow(payment));
-          createdPaymentIds.push(payment.id);
-        }
-        if (bookingKey) existingBookings.add(bookingKey);
-        existingNames.add(nameKey);
-        imported += 1;
-      }
-
-      batchId = randomUUID();
-      const batch = {
-        id: batchId,
-        fileName: input.fileName,
-        eventId: input.eventId,
-        totalRows: input.rows.length + input.skippedRows,
-        importedRows: imported,
-        skippedRows: input.skippedRows + (input.rows.length - imported),
-        reviewRows: input.reviewRows,
-        errors: input.errors,
-        createdByEmployeeId: actor.employeeId,
-        createdAt: now,
+    const employees = employeeRows.map(toEmployee);
+    const rows = input.rows.map((row) => {
+      const employee = row.employeeName
+        ? employees.find(
+            (item) => normalizeEmployeeKey(item.name) === normalizeEmployeeKey(row.employeeName),
+          )
+        : undefined;
+      return {
+        source_sheet: row.sheetName,
+        source_row: row.rowNumber,
+        guest_name: row.guestName.trim(),
+        phone: row.phone.trim(),
+        booking_code: row.bookingCode.trim(),
+        employee_id: employee?.id ?? null,
+        stay: row.stay,
+        adults: row.adults,
+        children: row.children,
+        courtesy: row.courtesy,
+        notes: row.notes.trim(),
+        total_cents: row.totalCents,
+        legacy_due_cents: row.legacyDueCents,
+        paid_cents: row.paidCents,
+        waitlist: row.waitlist,
+        flags: row.flags,
       };
-      await this.rest.insert('import_batches', importBatchToRow(batch));
+    });
 
-      const audit = makeAudit({
-        entityType: 'import_batch',
-        entityId: batchId,
-        action: 'importacao_confirmada',
-        actor,
-        beforeState: null,
-        afterState: {
-          fileName: input.fileName,
-          imported,
-          skipped: input.rows.length - imported,
-          reviewRows: input.reviewRows,
-        },
-        metadata: { duplicados: duplicates.length, funcionariosCriados: createdEmployees },
+    // Caminho atômico: reservas, pagamentos, lote e auditoria na mesma transação.
+    // Requer a migration 0002 aplicada no projeto Supabase.
+    try {
+      const result = await this.rest.rpc<{
+        batch_id: string;
+        imported: number;
+        duplicates: { rowNumber: number; guestName: string; reason: string }[];
+      }>('import_reservations_batch', {
+        p_event_id: input.eventId,
+        p_file_name: input.fileName,
+        p_rows: rows,
+        p_skipped_rows: input.skippedRows,
+        p_review_rows: input.reviewRows,
+        p_errors: input.errors,
+        p_actor_employee_id: actor.employeeId,
+        p_actor_label: actor.label,
       });
-      auditId = audit.id;
-      await this.audit(audit);
+      return {
+        batchId: result.batch_id,
+        imported: result.imported,
+        skipped: input.rows.length - result.imported,
+        createdEmployees: [],
+        duplicates: result.duplicates ?? [],
+      };
     } catch (error) {
-      for (const id of createdPaymentIds) {
-        await this.rest.delete('payments', `id=${eq(id)}`).catch(() => undefined);
-      }
-      for (const id of createdReservationIds) {
-        await this.rest.delete('reservations', `id=${eq(id)}`).catch(() => undefined);
-      }
-      for (const id of createdEmployeeIds) {
-        await this.rest.delete('employees', `id=${eq(id)}`).catch(() => undefined);
-      }
-      if (batchId) {
-        await this.rest.delete('import_batches', `id=${eq(batchId)}`).catch(() => undefined);
-      }
-      if (auditId) {
-        await this.rest.delete('audit_logs', `id=${eq(auditId)}`).catch(() => undefined);
+      const missingFunction =
+        error instanceof AppError &&
+        (error.status === 404 ||
+          /could not find the function|schema cache|function public\./i.test(error.message));
+      if (missingFunction) {
+        throw new AppError(
+          'A importação em lote requer a migration 0002 aplicada no Supabase (função import_reservations_batch).',
+          503,
+        );
       }
       throw error;
     }
-
-    return {
-      batchId: batchId as string,
-      imported,
-      skipped: input.rows.length - imported,
-      createdEmployees,
-      duplicates,
-    };
   }
 }

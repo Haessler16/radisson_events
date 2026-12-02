@@ -100,7 +100,6 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
       {
         fileName: 'historico.xlsx',
         eventId: natal.id,
-        defaultEmployeeId: actor.employeeId,
         skippedRows: 1,
         reviewRows: 1,
         errors: [],
@@ -142,7 +141,6 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
       {
         fileName: 'historico.xlsx',
         eventId: natal.id,
-        defaultEmployeeId: actor.employeeId,
         skippedRows: 0,
         reviewRows: 0,
         errors: [],
