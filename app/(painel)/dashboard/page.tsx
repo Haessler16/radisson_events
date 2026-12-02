@@ -18,6 +18,7 @@ import { StatCard } from '@/components/ui/stat-card';
 import { ReservationTable } from '@/components/reservations/reservation-table';
 import { ReservationModal } from '@/components/reservations/reservation-modal';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadingState } from '@/components/ui/feedback';
 import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
 
@@ -78,7 +79,7 @@ export default function DashboardPage() {
 
   if (loading || !data) {
     return (
-      <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando indicadores...</div>
+      <LoadingState label="Carregando indicadores..." />
     );
   }
 

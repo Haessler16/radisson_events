@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { EmployeeModal } from '@/components/employees/employee-modal';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadingState } from '@/components/ui/feedback';
 import { formatMoney } from '@/lib/domain/pricing';
 import type { EmployeeRecord } from '@/lib/domain/types';
 
@@ -45,7 +46,7 @@ export default function EmployeesPage() {
   const maxCount = Math.max(1, activeRanking[0]?.count ?? 0);
 
   if (!data) {
-    return <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando equipe...</div>;
+    return <LoadingState label="Carregando equipe..." />;
   }
 
   async function toggleActive() {

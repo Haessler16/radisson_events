@@ -178,3 +178,69 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
     delete process.env.DATA_FILE;
   }
 });
+
+test('código de reserva é único por evento, não global', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'radisson-booking-'));
+  process.env.DATA_FILE = path.join(directory, 'db.json');
+  try {
+    const store = new JsonStore();
+    const snapshot = await store.snapshot();
+    const natal = snapshot.events.find((event) => event.name === 'Natal');
+    const reveillon = snapshot.events.find((event) => event.name === 'Réveillon');
+    const employee = snapshot.employees.find((item) => item.name === 'Leandro');
+    assert.ok(natal && reveillon && employee);
+    const actor = { employeeId: employee.id, label: employee.name };
+
+    const row = {
+      rowNumber: 9,
+      sheetName: 'Plan1',
+      guestName: 'Cliente Código Repetido',
+      phone: '',
+      bookingCode: '77777777',
+      employeeName: 'Leandro',
+      stay: false,
+      adults: 1,
+      children: 0,
+      courtesy: 0,
+      totalCents: 100000,
+      paidCents: null,
+      legacyDueCents: null,
+      notes: '',
+      waitlist: false,
+      flags: [],
+    };
+    const commit = (fileName: string, eventId: string, rows: typeof row[]) =>
+      store.commitImport(
+        { fileName, eventId, rows, skippedRows: 0, reviewRows: 0, errors: [] },
+        actor,
+      );
+
+    const natalFirst = await commit('natal-2026.xlsx', natal.id, [row]);
+    assert.equal(natalFirst.imported, 1);
+
+    // Mesmo código no outro evento deve ser aceito (índice é por evento).
+    const reveillonSameCode = await commit('reveillon-2026.xlsx', reveillon.id, [row]);
+    assert.equal(reveillonSameCode.imported, 1);
+    assert.equal(reveillonSameCode.duplicates.length, 0);
+
+    // Mesmo código repetido no mesmo evento, com outro hóspede/valor, é duplicado.
+    const natalDuplicate = await commit('outro-natal.xlsx', natal.id, [
+      { ...row, rowNumber: 10, guestName: 'Outro Cliente', totalCents: 120000 },
+    ]);
+    assert.equal(natalDuplicate.imported, 0);
+    assert.equal(natalDuplicate.duplicates.length, 1);
+    assert.match(natalDuplicate.duplicates[0].reason, /77777777/);
+
+    const reservations = (await store.snapshot()).reservations.filter(
+      (item) => item.bookingCode === '77777777',
+    );
+    assert.equal(reservations.length, 2);
+    assert.deepEqual(
+      new Set(reservations.map((item) => item.eventId)),
+      new Set([natal.id, reveillon.id]),
+    );
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+    delete process.env.DATA_FILE;
+  }
+});

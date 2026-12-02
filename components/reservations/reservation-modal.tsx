@@ -25,6 +25,7 @@ import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { StatusPill } from '../ui/status-pill';
+import { ErrorBanner } from '../ui/feedback';
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'pix', label: 'PIX' },
@@ -357,12 +358,19 @@ export function ReservationModal({
         maxWidth="max-w-[900px]"
         footer={
           <>
+            {error && <ErrorBanner className="w-full" message={error} />}
             <button className="btn-quiet" onClick={onClose} disabled={busy}>
               Cancelar
             </button>
-            <button type="submit" form="reservation-form" className="btn-primary" disabled={busy}>
-              {busy && <Loader2 size={14} className="animate-spin inline mr-1.5" />}
-              {editing ? 'Salvar alterações' : 'Registrar reserva'}
+            <button
+              type="submit"
+              form="reservation-form"
+              className="btn-primary flex items-center justify-center gap-2"
+              disabled={busy}
+              aria-busy={busy}
+            >
+              {busy && <Loader2 size={18} className="animate-spin" />}
+              {busy ? 'Salvando...' : editing ? 'Salvar alterações' : 'Registrar reserva'}
             </button>
           </>
         }
@@ -825,14 +833,6 @@ export function ReservationModal({
             </section>
           )}
 
-          {error && (
-            <p
-              role="alert"
-              className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"
-            >
-              {error}
-            </p>
-          )}
         </form>
       </Modal>
 

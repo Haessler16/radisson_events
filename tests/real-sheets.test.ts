@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -20,6 +20,14 @@ const EMPLOYEES = [
   'José Maria',
 ].map((name) => ({ name }));
 
+const NATAL_FILE = 'RESERVAS NATAL 2026.xlsx';
+const REVEILLON_FILE = 'RESERVAS REVEILLON 2026.xlsx';
+
+function missingFixture(fileName: string): string | false {
+  if (existsSync(path.join(process.cwd(), fileName))) return false;
+  return `fixture ausente: ${fileName} — adicione o arquivo na raiz do projeto para executar este teste`;
+}
+
 async function loadSheet(fileName: string): Promise<ArrayBuffer> {
   const data = await fs.readFile(path.join(process.cwd(), fileName));
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
@@ -38,8 +46,11 @@ function totals(preview: ImportPreview) {
   );
 }
 
-test('importa as 7 reservas reais do Natal com totais históricos', async () => {
-  const fileName = 'RESERVAS NATAL 2026.xlsx';
+test(
+  'importa as 7 reservas reais do Natal com totais históricos',
+  { skip: missingFixture(NATAL_FILE) },
+  async () => {
+  const fileName = NATAL_FILE;
   const preview = parseImportSheet(
     await loadSheet(fileName),
     fileName,
@@ -72,10 +83,14 @@ test('importa as 7 reservas reais do Natal com totais históricos', async () => 
     preview.rows.every((row) => !/lista de espera/i.test(row.guestName)),
     'cabeçalho de lista de espera não pode virar reserva',
   );
-});
+  },
+);
 
-test('importa as 7 reservas reais do Réveillon e ignora cancelamento', async () => {
-  const fileName = 'RESERVAS REVEILLON 2026.xlsx';
+test(
+  'importa as 7 reservas reais do Réveillon e ignora cancelamento',
+  { skip: missingFixture(REVEILLON_FILE) },
+  async () => {
+  const fileName = REVEILLON_FILE;
   const preview = parseImportSheet(
     await loadSheet(fileName),
     fileName,
@@ -110,7 +125,8 @@ test('importa as 7 reservas reais do Réveillon e ignora cancelamento', async ()
   const divergent = preview.rows.find((row) => row.guestName === 'Sarah Sztulman');
   assert.ok(divergent?.flags.includes('saldo_divergente'));
   assert.equal(divergent?.legacyDueCents, null);
-});
+  },
+);
 
 test('importação histórica: funcionário ausente fica nulo e reexecução não duplica', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'radisson-real-'));

@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 import type { EmployeeRecord } from '@/lib/domain/types';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
+import { ErrorBanner } from '../ui/feedback';
 
 export function EmployeeModal({
   employee,
@@ -54,12 +55,25 @@ export function EmployeeModal({
       maxWidth="max-w-[460px]"
       footer={
         <>
+          {error && (
+            <ErrorBanner
+              className="w-full"
+              title="Não foi possível salvar o funcionário"
+              message={error}
+            />
+          )}
           <button className="btn-quiet" onClick={onClose} disabled={busy}>
             Cancelar
           </button>
-          <button type="submit" form="employee-form" className="btn-primary" disabled={busy}>
-            {busy && <Loader2 size={14} className="animate-spin inline mr-1" />}
-            Salvar
+          <button
+            type="submit"
+            form="employee-form"
+            className="btn-primary flex items-center justify-center gap-2"
+            disabled={busy}
+            aria-busy={busy}
+          >
+            {busy && <Loader2 size={18} className="animate-spin" />}
+            {busy ? 'Salvando...' : 'Salvar'}
           </button>
         </>
       }
@@ -87,11 +101,6 @@ export function EmployeeModal({
             />
             Funcionário ativo (aparece nas opções de cadastro)
           </label>
-        )}
-        {error && (
-          <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-            {error}
-          </p>
         )}
       </form>
     </Modal>

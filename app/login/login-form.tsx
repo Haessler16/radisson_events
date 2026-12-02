@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { signIn } from "./actions";
 import type { LoginState } from "./types";
+import { ErrorBanner } from "@/components/ui/feedback";
 
 const initialState: LoginState = { error: null };
 
@@ -38,6 +39,7 @@ export function LoginForm() {
             placeholder="seu.usuario"
             required
             autoFocus
+            disabled={pending}
           />
 
           <label className="text-xs font-semibold block mt-4 mb-2" htmlFor="password">
@@ -51,19 +53,23 @@ export function LoginForm() {
             className="field"
             placeholder="••••••••"
             required
+            disabled={pending}
           />
 
           {state.error && (
-            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mt-3">
-              {state.error}
-            </p>
+            <ErrorBanner
+              className="mt-4"
+              title="Não foi possível entrar"
+              message={state.error}
+            />
           )}
 
           <button
             className="btn-primary w-full mt-5 flex items-center justify-center gap-2"
             disabled={pending}
+            aria-busy={pending}
           >
-            {pending && <Loader2 size={15} className="animate-spin" />}
+            {pending && <Loader2 size={18} className="animate-spin" />}
             {pending ? "Entrando..." : "Entrar"}
           </button>
         </form>

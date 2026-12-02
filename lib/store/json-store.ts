@@ -506,9 +506,15 @@ export class JsonStore implements DataStore {
       const now = new Date().toISOString();
       let imported = 0;
 
+      // O índice de 0001 é (event_id, booking_code): o mesmo código pode existir
+      // em eventos diferentes, mas não duas vezes no mesmo evento.
+      const bookingScopeKey = (eventId: string, code: string): string => {
+        const digits = code.replace(/\D/g, '');
+        return digits ? `${eventId}|${digits}` : '';
+      };
       const existingBookings = new Set(
         data.reservations
-          .map((reservation) => reservation.bookingCode.replace(/\D/g, ''))
+          .map((reservation) => bookingScopeKey(reservation.eventId, reservation.bookingCode))
           .filter(Boolean),
       );
       const existingNames = new Set(
@@ -544,8 +550,9 @@ export class JsonStore implements DataStore {
           continue;
         }
         const bookingKey = row.bookingCode.replace(/\D/g, '');
+        const scopedBookingKey = bookingScopeKey(input.eventId, row.bookingCode);
         const nameKey = `${input.eventId}|${row.guestName.toLowerCase().trim()}|${row.totalCents}`;
-        if (bookingKey && existingBookings.has(bookingKey)) {
+        if (scopedBookingKey && existingBookings.has(scopedBookingKey)) {
           duplicates.push({
             rowNumber: row.rowNumber,
             guestName: row.guestName,
@@ -610,7 +617,7 @@ export class JsonStore implements DataStore {
             createdAt: now,
           });
         }
-        if (bookingKey) existingBookings.add(bookingKey);
+        if (scopedBookingKey) existingBookings.add(scopedBookingKey);
         sourceKeys.add(sourceKey);
         existingNames.add(nameKey);
         imported += 1;

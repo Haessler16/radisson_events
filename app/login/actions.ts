@@ -33,10 +33,18 @@ export async function signIn(
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
 
-  const { error } = await supabase.auth.signInWithPassword({
-    email: toEmail(username),
-    password,
-  });
+  let error: { code?: string } | null = null;
+  try {
+    const result = await supabase.auth.signInWithPassword({
+      email: toEmail(username),
+      password,
+    });
+    error = result.error;
+  } catch {
+    return {
+      error: "Não foi possível conectar ao serviço de login. Verifique a rede e tente novamente.",
+    };
+  }
 
   if (error) {
     if (error.code === "email_not_confirmed") {

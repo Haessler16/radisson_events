@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
 import { PageHeader } from '@/components/ui/page-header';
+import { LoadingState } from '@/components/ui/feedback';
 import {
   buildExistingImportIndex,
   parseImportSheet,
@@ -317,7 +318,7 @@ export default function ImportPage() {
   }
 
   if (!data) {
-    return <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando importador...</div>;
+    return <LoadingState label="Carregando importador..." />;
   }
 
   return (

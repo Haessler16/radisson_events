@@ -5,6 +5,7 @@ import { History, Search, ShieldCheck } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadingState } from '@/components/ui/feedback';
 
 const ACTION_LABELS: Record<string, string> = {
   seed_inicial: 'Carga inicial',
@@ -60,7 +61,7 @@ export default function AuditPage() {
   }, [data?.auditLogs, query, entity]);
 
   if (!data) {
-    return <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando auditoria...</div>;
+    return <LoadingState label="Carregando auditoria..." />;
   }
 
   return (

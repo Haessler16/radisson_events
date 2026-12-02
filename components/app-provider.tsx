@@ -11,10 +11,12 @@ import {
   type ReactNode,
 } from 'react';
 import { usePathname } from 'next/navigation';
+import { Loader2, RotateCcw } from 'lucide-react';
 import type { Actor, DataSnapshot } from '@/lib/domain/types';
 import { ApiError, apiFetch } from '@/lib/client-api';
 import { PinGate } from './pin-gate';
 import { Toasts, type ToastItem } from './toasts';
+import { ErrorBanner } from './ui/feedback';
 
 type SessionInfo = {
   required: boolean;
@@ -322,11 +324,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
         <div className="text-center">
           <div className="text-2xl tracking-[.22em] font-light text-[#827052]">RADISSON</div>
           <div className="eyebrow mt-2">CARREGANDO GESTÃO DE EVENTOS</div>
-          <div className="mt-6 h-1 w-40 mx-auto bg-[#eeece4] rounded-full overflow-hidden">
-            <div className="h-full w-1/2 bg-[#9b835b] animate-pulse rounded-full" />
-          </div>
+          <span className="mt-6 mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#f4f2ec] text-[#917b56]">
+            <Loader2 size={26} className="animate-spin" strokeWidth={1.8} />
+          </span>
         </div>
       </div>
+    );
+  }
+
+  if (!loading && error && !data && session?.authenticated) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-[#f7f6f2] p-5">
+        <div className="w-full max-w-md">
+          <ErrorBanner title="Não foi possível carregar os dados" message={error} />
+          <button
+            className="btn-primary mt-4 w-full flex items-center justify-center gap-2"
+            onClick={() => void loadState()}
+          >
+            <RotateCcw size={16} /> Tentar novamente
+          </button>
+        </div>
+      </main>
     );
   }
 
@@ -337,6 +355,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           <div className="text-center">
             <div className="text-2xl tracking-[.22em] font-light text-[#827052]">RADISSON</div>
             <div className="eyebrow mt-2">REDIRECIONANDO PARA O LOGIN</div>
+            <span className="mt-5 mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#f4f2ec] text-[#917b56]">
+              <Loader2 size={22} className="animate-spin" strokeWidth={1.8} />
+            </span>
           </div>
         </div>
       );

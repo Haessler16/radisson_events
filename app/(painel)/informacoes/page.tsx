@@ -5,6 +5,7 @@ import { Copy, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
 import { PageHeader } from '@/components/ui/page-header';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { LoadingState } from '@/components/ui/feedback';
 import { formatMoney } from '@/lib/domain/pricing';
 
 type EditableBlock = {
@@ -146,7 +147,7 @@ export default function InfoPage() {
   }
 
   if (!data) {
-    return <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando informações...</div>;
+    return <LoadingState label="Carregando informações..." />;
   }
 
   return (

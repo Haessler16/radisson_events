@@ -8,7 +8,8 @@ import { PageHeader } from '@/components/ui/page-header';
 import { ReservationTable } from '@/components/reservations/reservation-table';
 import { ReservationModal } from '@/components/reservations/reservation-modal';
 import { EmptyState } from '@/components/ui/empty-state';
-import type { ReservationView } from '@/lib/domain/types';
+import { LoadingState } from '@/components/ui/feedback';
+// import type { ReservationView } from '@/lib/domain/types';
 import { needsReview } from '@/lib/domain/flags';
 
 const STATUSES = [
@@ -64,7 +65,7 @@ export default function ReservationsPage() {
     : null;
 
   if (!data) {
-    return <div className="panel p-10 text-center text-sm text-[#8b867a]">Carregando reservas...</div>;
+    return <LoadingState label="Carregando reservas..." />;
   }
 
   return (
@@ -91,15 +92,15 @@ export default function ReservationsPage() {
         }
       />
 
-      <div className="panel p-4 mb-4">
+      <section className="panel p-4 mb-4">
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          <div className="relative xl:col-span-2 min-w-0">
+          <div className="relative min-w-0">
             <Search
               size={16}
               className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#aaa394]"
             />
             <input
-              className="field min-w-0 pl-11 text-sm"
+              className="field min-w-0 !pl-11 text-sm"
               placeholder="Buscar por hóspede, telefone, reserva ou funcionário..."
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -176,7 +177,7 @@ export default function ReservationsPage() {
             </span>
           </label>
         </div>
-      </div>
+      </section>
 
       <div className="panel overflow-hidden">
         <div className="p-4 flex flex-wrap justify-between gap-2 border-b border-[#f1efe9]">
