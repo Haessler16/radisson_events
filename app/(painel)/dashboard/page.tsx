@@ -91,7 +91,7 @@ export default function DashboardPage() {
         eyebrow="VISÃO GERAL · TEMPORADA 2026"
         title={
           <>
-            Celebrações especiais<span className="text-[#a28b63]">.</span>
+            Celebrações especiais<span className="text-gold">.</span>
           </>
         }
         subtitle="Acompanhe reservas, pessoas, faturamento e pendências de dados. Canceladas não entram nos indicadores."
@@ -111,7 +111,7 @@ export default function DashboardPage() {
       <div className="panel p-4 mb-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="min-w-0">
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">Evento</label>
+            <label className="text-[10px] font-semibold text-muted block mb-1.5">Evento</label>
             <select
               className="field min-w-0"
               value={eventId}
@@ -125,7 +125,7 @@ export default function DashboardPage() {
               ))}
             </select>
           </div>
-          <label className="group relative flex min-w-0 cursor-pointer items-center gap-2.5 self-end rounded-[10px] border border-[#e8e4da] bg-white px-3 py-2.5 text-xs text-[#5d584d] sm:min-h-[42px]">
+          <label className="group relative flex min-w-0 cursor-pointer items-center gap-2.5 self-end rounded-[10px] border border-line-strong bg-surface px-3 py-2.5 text-xs text-ink-soft sm:min-h-[42px]">
             <input
               type="checkbox"
               className="peer sr-only"
@@ -135,14 +135,14 @@ export default function DashboardPage() {
             />
             <span
               aria-hidden
-              className="relative h-5 w-9 shrink-0 rounded-full bg-[#e8e4da] transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-[#897653] peer-checked:after:translate-x-4"
+              className="relative h-5 w-9 shrink-0 rounded-full bg-surface-muted transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-surface after:shadow-sm after:transition-transform peer-checked:bg-gold peer-checked:after:translate-x-4"
             />
             <span className="min-w-0">Incluir lista de espera</span>
-            <Info size={14} aria-hidden className="ml-auto shrink-0 text-[#aaa394]" />
+            <Info size={14} aria-hidden className="ml-auto shrink-0 text-faint" />
             <span
               id="waitlist-help"
               role="tooltip"
-              className="pointer-events-none absolute left-0 top-full z-30 mt-2 w-72 rounded-lg bg-[#2f2c25] px-3 py-2 text-[10px] leading-relaxed text-[#f7f6f2] opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              className="pointer-events-none absolute left-0 top-full z-30 mt-2 w-72 rounded-lg bg-[#2f2c25] px-3 py-2 text-[10px] leading-relaxed text-[#f7f6f2] opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 print:hidden"
             >
               As reservas em lista de espera ficam fora dos indicadores por padrão. Ative para
               incluí-las nos totais, no resumo por evento e na tabela.
@@ -151,7 +151,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3 mb-4">
         <StatCard
           label="Reservas válidas"
           value={String(totals.reservations)}
@@ -214,39 +214,37 @@ export default function DashboardPage() {
               <div className="eyebrow">RESULTADO POR EVENTO</div>
               <h2 className="font-semibold mt-1">Reservas e faturamento</h2>
             </div>
-            <span className="text-[10px] text-[#aaa394]">Filtro atual</span>
+            <span className="text-[10px] text-faint">Filtro atual</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {byEvent.map(({ event, count, people, total, paid }) => (
               <div
                 key={event.id}
-                className={`rounded-xl p-4 ${
-                  event.name === 'Natal' ? 'bg-[#faf6f2]' : 'bg-[#f5f5ef]'
-                }`}
+                className={`rounded-xl p-4 ${event.name === 'Natal' ? 'bg-natal-soft' : 'bg-surface-soft'
+                  }`}
               >
-                <div className="flex items-center gap-2 text-xs text-[#8d6e5d]">
+                <div className="flex items-center gap-2 text-xs text-danger">
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      event.name === 'Natal' ? 'bg-[#a75f50]' : 'bg-[#a4a88d]'
-                    }`}
+                    className={`w-2 h-2 rounded-full ${event.name === 'Natal' ? 'bg-natal' : 'bg-reveillon'
+                      }`}
                   />
                   {event.name} {event.slug.endsWith('2027') ? '2027' : '2026'}
                 </div>
                 <div className="text-2xl font-semibold mt-3">{count}</div>
-                <div className="text-[10px] text-[#999083]">reservas · {people} pessoas</div>
+                <div className="text-[10px] text-muted">reservas · {people} pessoas</div>
                 <div className="font-semibold text-sm mt-4">{formatMoney(total)}</div>
-                <div className="text-[10px] text-[#999083]">{formatMoney(paid)} recebidos</div>
+                <div className="text-[10px] text-muted">{formatMoney(paid)} recebidos</div>
               </div>
             ))}
           </div>
-          <div className="mt-5 pt-4 border-t border-[#efede7]">
+          <div className="mt-5 pt-4 border-t border-line">
             <div className="flex justify-between text-xs mb-2">
-              <span className="text-[#898477]">Recebimento geral</span>
+              <span className="text-muted">Recebimento geral</span>
               <b>{paymentRate}%</b>
             </div>
-            <div className="h-2 rounded-full bg-[#efeee8] overflow-hidden">
+            <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
               <div
-                className="h-full bg-[#9b835b] rounded-full"
+                className="h-full bg-gold rounded-full"
                 style={{ width: `${Math.min(100, paymentRate)}%` }}
               />
             </div>

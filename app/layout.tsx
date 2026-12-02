@@ -1,5 +1,6 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
+import { ThemePrintGuard } from '@/components/ui/theme-print-guard';
 
 export const metadata: Metadata = {
   title: 'Radisson | Gestão de Eventos',
@@ -16,8 +17,19 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR">
-      <body>{children}</body>
+    <html lang="pt-BR" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{if(localStorage.getItem('radisson-theme')==='dark'){document.documentElement.classList.add('dark')}}catch(e){}",
+          }}
+        />
+      </head>
+      <body>
+        <ThemePrintGuard />
+        {children}
+      </body>
     </html>
   );
 }

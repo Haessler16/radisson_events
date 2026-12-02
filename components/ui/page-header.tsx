@@ -16,9 +16,9 @@ export function PageHeader({
       <div>
         <div className="eyebrow mb-2">{eyebrow}</div>
         <h1 className="text-[27px] md:text-[32px] tracking-[-.04em] font-semibold">{title}</h1>
-        <p className="text-sm text-[#8b867a] mt-1 max-w-2xl">{subtitle}</p>
+        <p className="text-sm text-muted mt-1 max-w-2xl">{subtitle}</p>
       </div>
-      {actions && <div className="flex flex-wrap gap-2 self-start">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2 self-start shrink-0">{actions}</div>}
     </div>
   );
 }

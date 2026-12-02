@@ -33,15 +33,15 @@ export function ReservationTable({
         <tbody>
           {items.length === 0 ? (
             <tr>
-              <td colSpan={onEdit ? 8 : 7} className="text-center text-[#999386] py-10">
+              <td colSpan={onEdit ? 8 : 7} className="text-center text-faint py-10">
                 {emptyMessage}
               </td>
             </tr>
           ) : (
             items.map((reservation) => (
-              <tr key={reservation.id} className="hover:bg-[#fbfaf7]">
+              <tr key={reservation.id} className="hover:bg-surface-raised">
                 <td>
-                  <div className="font-semibold text-[#39372f] flex items-center gap-1.5">
+                  <div className="font-semibold text-ink-soft flex items-center gap-1.5">
                     {reservation.guestName}
                     {needsReview(reservation) && (
                       <span
@@ -53,7 +53,7 @@ export function ReservationTable({
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-[#999386] mt-1">
+                  <div className="text-[10px] text-faint mt-1">
                     {reservation.bookingCode || reservation.phone || 'Sem contato informado'}
                     {reservation.stay ? ' · com hospedagem' : ''}
                   </div>
@@ -62,27 +62,27 @@ export function ReservationTable({
                   <span
                     className={`pill ${
                       reservation.eventName === 'Natal'
-                        ? 'bg-[#f7eee9] text-[#9a6856]'
-                        : 'bg-[#f0f1e9] text-[#72785b]'
+                        ? 'bg-danger-soft text-danger'
+                        : 'bg-olive-soft text-olive'
                     }`}
                   >
                     {reservation.eventName}
                   </span>
                   {reservation.waitlist && (
-                    <div className="text-[9px] text-slate-500 mt-1">Lista de espera</div>
+                    <div className="text-[9px] text-ink-soft mt-1">Lista de espera</div>
                   )}
                 </td>
                 <td className="whitespace-nowrap">
                   {reservation.adults} ad. · {reservation.children} cr.
                   {reservation.courtesy > 0 && (
-                    <span className="text-[#999386]"> · {reservation.courtesy} cort.</span>
+                    <span className="text-faint"> · {reservation.courtesy} cort.</span>
                   )}
                 </td>
                 <td className="font-semibold whitespace-nowrap">
                   {formatMoney(reservation.totalCents)}
                   {reservation.isHistorical && (
                     <div
-                      className="text-[9px] text-[#a49b88] font-normal"
+                      className="text-[9px] text-faint font-normal"
                       title={`Origem: ${reservation.sourceFile ?? 'planilha'} — valores originais preservados`}
                     >
                       Histórico
@@ -96,7 +96,7 @@ export function ReservationTable({
                 </td>
                 <td className="whitespace-nowrap">
                   <div>{formatMoney(reservation.paidCents)} recebido</div>
-                  <div className="text-[10px] text-[#999386]">
+                  <div className="text-[10px] text-faint">
                     {formatMoney(reservation.balanceCents)} pendente
                   </div>
                   {reservation.creditCents > 0 && (

@@ -16,13 +16,14 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from './app-provider';
+import { ThemeToggle } from './ui/theme-toggle';
 
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reservas', label: 'Reservas', icon: CalendarDays },
-  { href: '/importar', label: 'Importar planilha', icon: Upload },
-  { href: '/funcionarios', label: 'Funcionários', icon: Users },
   { href: '/informacoes', label: 'Informações', icon: BookOpen },
+  { href: '/funcionarios', label: 'Funcionários', icon: Users },
+  { href: '/importar', label: 'Importar planilha', icon: Upload },
   { href: '/auditoria', label: 'Auditoria', icon: History },
 ];
 
@@ -31,7 +32,7 @@ function pageTitle(pathname: string): string {
   return found?.label ?? 'Gestão de eventos';
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Sidebar({ children }: { children: ReactNode }) {
   const { data, session, actorEmployeeId, setActorEmployeeId, refresh, refreshing, logout } =
     useApp();
   const pathname = usePathname();
@@ -41,7 +42,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <>
       <div className="mb-9 px-2">
         <Link href="/dashboard" onClick={() => setMobileOpen(false)}>
-          <div className="text-[23px] tracking-[.22em] font-light text-[#827052]">RADISSON</div>
+          <div className="text-[23px] tracking-[.22em] font-light text-gold">RADISSON</div>
           <div className="eyebrow mt-1">HOTEL CURITIBA · EVENTOS</div>
         </Link>
       </div>
@@ -64,23 +65,22 @@ export function Shell({ children }: { children: ReactNode }) {
           );
         })}
       </nav>
-      <div className="mt-auto panel p-4 bg-[#f8f6f0] !shadow-none">
+      <div className="mt-auto panel p-4 bg-surface-soft !shadow-none">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <span
-            className={`h-2 w-2 rounded-full ${
-              session?.store === 'supabase' ? 'bg-emerald-500' : 'bg-amber-500'
-            }`}
+            className={`h-2 w-2 rounded-full ${session?.store === 'supabase' ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
           />
           {session?.store === 'supabase' ? 'Supabase conectado' : 'Demonstração local'}
         </div>
-        <p className="text-[11px] text-[#898476] mt-1.5 leading-relaxed">
+        <p className="text-[11px] text-muted mt-1.5 leading-relaxed">
           {session?.store === 'supabase'
             ? 'Dados compartilhados entre os computadores, com sincronização automática.'
             : 'Dados salvos localmente no servidor. Configure o Supabase para uso compartilhado em produção.'}
         </p>
         <div className="flex gap-1 mt-3" aria-hidden>
-          <span className="h-1.5 flex-1 rounded-full bg-[#9b835b]" />
-          <span className="h-1.5 flex-1 rounded-full bg-[#b8b9a7]" />
+          <span className="h-1.5 flex-1 rounded-full bg-gold" />
+          <span className="h-1.5 flex-1 rounded-full bg-olive" />
         </div>
       </div>
     </>
@@ -88,18 +88,18 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <main className="app-shell flex">
-      <aside className="hidden lg:flex w-[238px] shrink-0 bg-white border-r border-[#ebe8df] p-5 flex-col min-h-screen sticky top-0 h-screen">
+      <aside className="hidden lg:flex w-[238px] shrink-0 bg-surface border-r border-line p-5 flex-col min-h-screen sticky top-0 h-screen">
         {nav}
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-50 lg:hidden print:hidden">
           <button
             className="absolute inset-0 bg-black/30"
             aria-label="Fechar menu"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative w-[270px] h-full bg-white p-5 flex flex-col shadow-2xl">
+          <aside className="relative w-[270px] h-full bg-surface p-5 flex flex-col shadow-2xl">
             <button
               className="btn-quiet !p-2 absolute right-4 top-4"
               onClick={() => setMobileOpen(false)}
@@ -113,8 +113,8 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
 
       <section className="flex-1 min-w-0">
-        <header className="min-h-[72px] bg-white/90 border-b border-[#ebe8df] flex flex-wrap items-center justify-between gap-3 px-4 md:px-9 py-3 sticky top-0 z-20 backdrop-blur">
-          <div className="flex items-center gap-3">
+        <header className="app-header min-h-[72px] flex flex-wrap items-center justify-between gap-3 px-4 md:px-9 py-2.5 md:py-3 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               className="btn-quiet !p-2 lg:hidden"
               onClick={() => setMobileOpen(true)}
@@ -122,23 +122,23 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               <Menu size={18} />
             </button>
-            <div>
-              <div className="eyebrow">RADISSON HOTEL CURITIBA</div>
-              <div className="text-sm font-semibold mt-1">
-                Gestão de eventos{' '}
-                <span className="text-[#aaa394] font-normal">/ {pageTitle(pathname)}</span>
+            <div className="min-w-0">
+              <div className="eyebrow hidden sm:block">RADISSON HOTEL CURITIBA</div>
+              <div className="text-sm font-semibold sm:mt-1 truncate">
+                <span className="hidden sm:inline">Gestão de eventos / </span>
+                <span className="sm:text-faint sm:font-normal">{pageTitle(pathname)}</span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 md:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
             {session?.demoMode && (
               <span className="hidden md:inline-flex pill bg-amber-50 text-amber-800 border border-amber-200">
                 Modo demonstração
               </span>
             )}
-            <div className="hidden sm:flex items-center gap-2">
-              <label htmlFor="actor" className="text-[10px] text-[#999386] uppercase tracking-wider">
+            <div className="hidden lg:flex items-center gap-2">
+              <label htmlFor="actor" className="text-[10px] text-faint uppercase tracking-wider">
                 Atuando como
               </label>
               <select
@@ -164,6 +164,7 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
             </button>
+            <ThemeToggle />
             <Link href="/importar" className="btn-quiet hidden sm:flex items-center gap-2">
               <Upload size={14} /> Importar
             </Link>
@@ -177,7 +178,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <LogOut size={15} />
               </button>
             )}
-            <div className="h-9 w-9 rounded-full bg-[#eeece4] flex items-center justify-center text-xs font-bold text-[#77694e]">
+            <div className="h-9 w-9 shrink-0 rounded-full bg-gold text-on-accent flex items-center justify-center text-xs font-bold shadow-sm">
               RC
             </div>
           </div>

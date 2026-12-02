@@ -40,7 +40,7 @@ const SEVERITY_LABEL: Record<ImportSeverity, string> = {
 const SEVERITY_STYLE: Record<ImportSeverity, string> = {
   ok: 'bg-emerald-50 text-emerald-700',
   review: 'bg-amber-50 text-amber-800',
-  duplicate: 'bg-slate-100 text-slate-600',
+  duplicate: 'bg-surface-muted text-ink-soft',
   error: 'bg-rose-50 text-rose-700',
 };
 
@@ -347,7 +347,7 @@ export default function ImportPage() {
         <>
           <div
             className={`panel p-6 md:p-10 text-center border-dashed transition ${
-              dragging ? 'border-[#9b835b] bg-[#faf8f3]' : ''
+              dragging ? 'border-gold bg-surface-raised' : ''
             }`}
             onDragOver={(event) => {
               event.preventDefault();
@@ -361,11 +361,11 @@ export default function ImportPage() {
               if (file) void readFile(file);
             }}
           >
-            <span className="h-14 w-14 rounded-2xl bg-[#f4f2ec] text-[#917b56] inline-flex items-center justify-center">
+            <span className="h-14 w-14 rounded-2xl bg-surface-soft text-gold inline-flex items-center justify-center">
               <UploadCloud size={24} />
             </span>
             <h2 className="text-lg font-semibold mt-4">Arraste a planilha ou selecione um arquivo</h2>
-            <p className="text-xs text-[#8b867a] mt-2 max-w-xl mx-auto leading-relaxed">
+            <p className="text-xs text-muted mt-2 max-w-xl mx-auto leading-relaxed">
               Aceita .xlsx, .xls e .csv. O evento é detectado pelo nome do arquivo (Réveillon quando
               contém “reveillon”; caso contrário, Natal) e pode ser corrigido antes de confirmar.
             </p>
@@ -391,12 +391,12 @@ export default function ImportPage() {
             <div className="panel p-5">
               <div className="eyebrow">COMO LER A PLANILHA</div>
               <h3 className="font-semibold mt-1">Colunas reconhecidas</h3>
-              <ul className="text-xs text-[#6f6a5e] mt-3 space-y-2">
+              <ul className="text-xs text-ink-soft mt-3 space-y-2">
                 <li>C: Nome · D: Crianças 0–6 · E: Crianças 7–12 · F: Adultos</li>
                 <li>G: Com hospedagem · H: Total · I: Valor pago · J: Valor a cobrar</li>
                 <li>K: Observações / reserva · L: Contato · M: Reserva feita por</li>
               </ul>
-              <p className="text-[10px] text-[#999386] mt-3 leading-relaxed">
+              <p className="text-[10px] text-faint mt-3 leading-relaxed">
                 O cabeçalho é detectado automaticamente. Se não for encontrado, usa-se o mapeamento
                 padrão acima.
               </p>
@@ -404,7 +404,7 @@ export default function ImportPage() {
             <div className="panel p-5">
               <div className="eyebrow">TRATAMENTO DE DADOS</div>
               <h3 className="font-semibold mt-1">Nada é assumido em silêncio</h3>
-              <ul className="text-xs text-[#6f6a5e] mt-3 space-y-2">
+              <ul className="text-xs text-ink-soft mt-3 space-y-2">
                 <li>Campo de pagamento vazio ou “aguardando pgto” vira pendência de revisão.</li>
                 <li>Total em branco bloqueia a importação daquela linha.</li>
                 <li>Duplicidades por número de reserva ou nome + evento + valor são sinalizadas.</li>
@@ -419,7 +419,7 @@ export default function ImportPage() {
         <>
           <div className="panel p-4 mb-4 grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
+              <label className="text-[10px] font-semibold text-muted block mb-1.5">
                 Evento de destino
               </label>
               <select
@@ -433,33 +433,33 @@ export default function ImportPage() {
                   </option>
                 ))}
               </select>
-              <p className="text-[10px] text-[#999386] mt-1.5">
+              <p className="text-[10px] text-faint mt-1.5">
                 Detectado no arquivo: <b>{preview.eventName}</b>
               </p>
             </div>
-            <div className="text-[10px] text-[#999386] self-end pb-1 leading-relaxed">
+            <div className="text-[10px] text-faint self-end pb-1 leading-relaxed">
               Linhas sem funcionário ficam sem vínculo (não são atribuídas a ninguém por
               suposição). Nomes fora do cadastro são sinalizados para revisão manual.
             </div>
           </div>
 
           <details className="panel p-4 mb-4">
-            <summary className="cursor-pointer text-xs font-semibold text-[#5d584d] flex flex-wrap items-center justify-between gap-2">
+            <summary className="cursor-pointer text-xs font-semibold text-ink-soft flex flex-wrap items-center justify-between gap-2">
               <span>Mapeamento de colunas</span>
-              <span className="text-[10px] font-normal text-[#999386]">
+              <span className="text-[10px] font-normal text-faint">
                 {preview.headerRow === null
                   ? 'Cabeçalho não detectado · usando colunas C–M'
                   : `Cabeçalho detectado na linha ${preview.headerRow + 1}`}
               </span>
             </summary>
-            <p className="text-[10px] text-[#999386] mt-3 leading-relaxed">
+            <p className="text-[10px] text-faint mt-3 leading-relaxed">
               O mapeamento foi aplicado automaticamente pelos títulos. Se a planilha tiver outro
               layout, ajuste as colunas abaixo — a pré-visualização é recalculada na hora.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
               {MAPPING_FIELDS.map((field) => (
                 <div key={field.key}>
-                  <label className="text-[10px] font-semibold text-[#8b867a] block mb-1">
+                  <label className="text-[10px] font-semibold text-muted block mb-1">
                     {field.label} {field.required && <span className="text-rose-600">*</span>}
                   </label>
                   <select
@@ -505,7 +505,7 @@ export default function ImportPage() {
               { label: 'Erros', value: summary.error },
             ].map((item) => (
               <div className="panel p-3" key={item.label}>
-                <div className="text-[10px] text-[#8b867a]">{item.label}</div>
+                <div className="text-[10px] text-muted">{item.label}</div>
                 <div className="text-xl font-semibold mt-1">{item.value}</div>
               </div>
             ))}
@@ -522,15 +522,15 @@ export default function ImportPage() {
           )}
 
           <div className="panel overflow-hidden mb-4">
-            <div className="p-4 flex flex-wrap gap-2 items-center justify-between border-b border-[#f1efe9]">
+            <div className="p-4 flex flex-wrap gap-2 items-center justify-between border-b border-line">
               <div className="flex flex-wrap gap-1">
                 {(['all', 'ok', 'review', 'duplicate', 'error'] as Filter[]).map((value) => (
                   <button
                     key={value}
                     className={`rounded-full px-3 py-1.5 text-[11px] border ${
                       filter === value
-                        ? 'bg-[#897653] text-white border-[#897653]'
-                        : 'bg-white text-[#6f6a5e] border-[#e8e4da]'
+                        ? 'bg-gold text-on-accent border-gold'
+                        : 'bg-surface text-ink-soft border-line-strong'
                     }`}
                     onClick={() => setFilter(value)}
                   >
@@ -550,7 +550,7 @@ export default function ImportPage() {
 
             <div className="table-wrap max-h-[520px]">
               <table className="!min-w-[1040px]">
-                <thead className="sticky top-0 bg-white z-10">
+                <thead className="sticky top-0 bg-surface z-10">
                   <tr>
                     <th className="w-10"> </th>
                     <th>Linha</th>
@@ -566,7 +566,7 @@ export default function ImportPage() {
                 <tbody>
                   {visibleRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="text-center text-[#999386] py-8">
+                      <td colSpan={9} className="text-center text-faint py-8">
                         Nenhuma linha neste filtro.
                       </td>
                     </tr>
@@ -582,10 +582,10 @@ export default function ImportPage() {
                             aria-label={`Selecionar linha ${row.rowNumber} — ${row.guestName}`}
                           />
                         </td>
-                        <td className="text-[#999386]">{row.rowNumber}</td>
+                        <td className="text-faint">{row.rowNumber}</td>
                         <td>
                           <div className="font-semibold">{row.guestName}</div>
-                          <div className="text-[10px] text-[#999386]">
+                          <div className="text-[10px] text-faint">
                             {row.bookingCode || row.phone || 'sem contato'} ·{' '}
                             {row.waitlist ? 'lista de espera' : preview.sheetName}
                           </div>
@@ -612,7 +612,7 @@ export default function ImportPage() {
                             {SEVERITY_LABEL[row.severity]}
                           </span>
                           {row.issues.length > 0 && (
-                            <div className="text-[10px] text-[#8b867a] mt-1 leading-relaxed">
+                            <div className="text-[10px] text-muted mt-1 leading-relaxed">
                               {issueText(row)}
                             </div>
                           )}
@@ -624,8 +624,8 @@ export default function ImportPage() {
               </table>
             </div>
 
-            <div className="p-4 border-t border-[#f1efe9] flex flex-wrap gap-2 justify-between items-center">
-              <span className="text-xs text-[#898477]">
+            <div className="p-4 border-t border-line flex flex-wrap gap-2 justify-between items-center">
+              <span className="text-xs text-muted">
                 {summary.selected} de {summary.total} linhas selecionadas · {preview.skippedRows}{' '}
                 linha(s) ignorada(s) como total/cabeçalho
               </span>
@@ -649,12 +649,12 @@ export default function ImportPage() {
                     <CheckCircle2 size={17} className="text-emerald-600" />
                     Importação concluída
                   </h3>
-                  <p className="text-xs text-[#8b867a] mt-1">
+                  <p className="text-xs text-muted mt-1">
                     {result.imported} importada(s) · {result.skipped} ignorada(s) ·{' '}
                     {result.duplicates.length} duplicidade(s) · lote {result.batchId.slice(0, 8)}
                   </p>
                   {result.createdEmployees.length > 0 && (
-                    <p className="text-xs text-[#8b867a] mt-1">
+                    <p className="text-xs text-muted mt-1">
                       Funcionários criados: {result.createdEmployees.join(', ')}.
                     </p>
                   )}
@@ -692,23 +692,23 @@ export default function ImportPage() {
                 <div className="eyebrow">HISTÓRICO</div>
                 <h3 className="font-semibold mt-1">Últimas importações</h3>
               </div>
-              <span className="text-[10px] text-[#999386]">Lotes registrados no banco</span>
+              <span className="text-[10px] text-faint">Lotes registrados no banco</span>
             </div>
             <div className="mt-4 space-y-2">
               {data.importBatches.slice(0, 6).map((batch) => (
                 <div
                   key={batch.id}
-                  className="flex flex-wrap justify-between gap-2 rounded-lg border border-[#efede7] px-3 py-2.5 text-xs"
+                  className="flex flex-wrap justify-between gap-2 rounded-lg border border-line px-3 py-2.5 text-xs"
                 >
                   <div>
                     <div className="font-semibold">{batch.fileName}</div>
-                    <div className="text-[10px] text-[#999386] mt-0.5">
+                    <div className="text-[10px] text-faint mt-0.5">
                       {new Date(batch.createdAt).toLocaleString('pt-BR')} · {batch.importedRows}{' '}
                       importadas de {batch.totalRows}
                       {batch.reviewRows ? ` · ${batch.reviewRows} para revisar` : ''}
                     </div>
                   </div>
-                  <span className="pill bg-[#f4f2ec] text-[#917b56]">
+                  <span className="pill bg-surface-soft text-gold">
                     {batch.skippedRows} ignorada(s)
                   </span>
                 </div>

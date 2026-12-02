@@ -14,10 +14,10 @@ export function LoadingState({
       aria-live="polite"
       aria-busy="true"
     >
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#f4f2ec] text-[#917b56]">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-soft text-gold">
         <Loader2 size={26} className="animate-spin" strokeWidth={1.8} />
       </span>
-      <span className="text-sm text-[#8b867a]">{label}</span>
+      <span className="text-sm text-muted">{label}</span>
     </div>
   );
 }

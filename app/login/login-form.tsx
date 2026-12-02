@@ -5,6 +5,7 @@ import { KeyRound, Loader2 } from "lucide-react";
 import { signIn } from "./actions";
 import type { LoginState } from "./types";
 import { ErrorBanner } from "@/components/ui/feedback";
+import { ThemeToggle } from "@/components/ui/theme-toggle";
 
 const initialState: LoginState = { error: null };
 
@@ -12,18 +13,21 @@ export function LoginForm() {
   const [state, formAction, pending] = useActionState(signIn, initialState);
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-5 bg-[#f7f6f2]">
+    <main className="relative min-h-screen flex items-center justify-center p-5 bg-canvas">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-md">
         <div className="text-center mb-7">
-          <div className="text-[26px] tracking-[.24em] font-light text-[#827052]">RADISSON</div>
+          <div className="text-[26px] tracking-[.24em] font-light text-gold">RADISSON</div>
           <div className="eyebrow mt-1">HOTEL CURITIBA · EVENTOS</div>
         </div>
-        <form action={formAction} className="panel p-7">
-          <span className="h-11 w-11 rounded-xl bg-[#f4f2ec] text-[#917b56] flex items-center justify-center">
+        <form action={formAction} noValidate className="panel p-7">
+          <span className="h-11 w-11 rounded-xl bg-surface-soft text-gold flex items-center justify-center">
             <KeyRound size={19} />
           </span>
           <h1 className="text-xl font-semibold mt-5">Acesso da equipe</h1>
-          <p className="text-xs text-[#8b867a] mt-2 leading-relaxed">
+          <p className="text-xs text-muted mt-2 leading-relaxed">
             Entre com seu usuário e senha para consultar e atualizar as reservas.
           </p>
 
@@ -73,7 +77,7 @@ export function LoginForm() {
             {pending ? "Entrando..." : "Entrar"}
           </button>
         </form>
-        <p className="text-[10px] text-center text-[#999386] mt-5 leading-relaxed">
+        <p className="text-[10px] text-center text-faint mt-5 leading-relaxed">
           Acesso restrito à equipe do Radisson Hotel Curitiba.
         </p>
       </div>

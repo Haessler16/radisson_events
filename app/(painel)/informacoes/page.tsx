@@ -179,31 +179,31 @@ export default function InfoPage() {
             <div className="eyebrow">TABELA DE VALORES</div>
             <h2 className="font-semibold mt-1">Investimento por pessoa — novas reservas</h2>
           </div>
-          <span className="text-[10px] text-[#999386]">1º lote / PDF</span>
+          <span className="text-[10px] text-faint">1º lote / PDF</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
           {data.events.map((event) => (
-            <div key={event.id} className="rounded-xl bg-[#f8f7f3] p-4">
+            <div key={event.id} className="rounded-xl bg-surface-raised p-4">
               <div className="flex justify-between items-center">
                 <div className="font-semibold text-sm">{event.name}</div>
-                <div className="text-[10px] text-[#999386]">{event.eventDate}</div>
+                <div className="text-[10px] text-faint">{event.eventDate}</div>
               </div>
-              <div className="flex justify-between text-xs py-2 border-b border-[#eae7de]">
-                <span className="text-[#888274]">Adultos</span>
+              <div className="flex justify-between text-xs py-2 border-b border-line">
+                <span className="text-muted">Adultos</span>
                 <b>{formatMoney(event.adultPriceCents)}</b>
               </div>
-              <div className="flex justify-between text-xs py-2 border-b border-[#eae7de]">
-                <span className="text-[#888274]">Crianças de 7 a 12 anos</span>
+              <div className="flex justify-between text-xs py-2 border-b border-line">
+                <span className="text-muted">Crianças de 7 a 12 anos</span>
                 <b>{formatMoney(event.childPriceCents)}</b>
               </div>
               <div className="flex justify-between text-xs py-2">
-                <span className="text-[#888274]">Crianças de 0 a 6 anos</span>
+                <span className="text-muted">Crianças de 0 a 6 anos</span>
                 <b className="text-emerald-700">Cortesia</b>
               </div>
             </div>
           ))}
         </div>
-        <p className="text-[10px] text-[#999386] mt-3 leading-relaxed">
+        <p className="text-[10px] text-faint mt-3 leading-relaxed">
           Taxas adicionais não foram incluídas no cálculo porque não há regra inequívoca para
           incorporá-las aos preços por pessoa nos materiais fornecidos. Valores históricos de
           planilhas importadas são preservados.
@@ -263,7 +263,7 @@ export default function InfoPage() {
               placeholder="Texto que será copiado no atendimento..."
             />
             <div className="flex justify-between items-center mt-3">
-              <span className="text-[10px] text-[#999386]">
+              <span className="text-[10px] text-faint">
                 {block.content.length} caracteres · edição compartilhada
               </span>
               <button

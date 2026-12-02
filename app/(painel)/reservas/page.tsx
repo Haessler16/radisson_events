@@ -97,7 +97,7 @@ export default function ReservationsPage() {
           <div className="relative min-w-0">
             <Search
               size={16}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#aaa394]"
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint"
             />
             <input
               className="field min-w-0 !pl-11 text-sm"
@@ -147,7 +147,7 @@ export default function ReservationsPage() {
             ))}
           </select>
           <div className="min-w-0">
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">
+            <label className="text-[10px] font-semibold text-muted block mb-1.5">
               Período — de
             </label>
             <input
@@ -158,7 +158,7 @@ export default function ReservationsPage() {
             />
           </div>
           <div className="min-w-0">
-            <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">até</label>
+            <label className="text-[10px] font-semibold text-muted block mb-1.5">até</label>
             <input
               type="date"
               className="field text-sm"
@@ -180,8 +180,8 @@ export default function ReservationsPage() {
       </section>
 
       <div className="panel overflow-hidden">
-        <div className="p-4 flex flex-wrap justify-between gap-2 border-b border-[#f1efe9]">
-          <span className="text-xs text-[#898477]">
+        <div className="p-4 flex flex-wrap justify-between gap-2 border-b border-line">
+          <span className="text-xs text-muted">
             {filtered.length} registro(s) encontrados · {data.reservations.length} no total
           </span>
           {reviewOnly && (

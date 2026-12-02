@@ -375,7 +375,7 @@ export function ReservationModal({
           </>
         }
       >
-        <form id="reservation-form" onSubmit={save} className="space-y-6">
+        <form id="reservation-form" onSubmit={save} noValidate className="space-y-6">
           <section>
             <label className="text-xs font-semibold block mb-2">Evento</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -386,14 +386,14 @@ export function ReservationModal({
                   onClick={() => chooseEvent(item.id)}
                   className={`rounded-xl p-3 border text-left transition ${
                     eventId === item.id
-                      ? 'border-[#9b835b] bg-[#f7f4ed] ring-1 ring-[#9b835b]'
-                      : 'border-[#ebe8df] hover:border-[#c8bda8]'
+                      ? 'border-gold bg-surface-soft ring-1 ring-gold'
+                      : 'border-line hover:border-gold'
                   }`}
                 >
                   <div className="text-sm font-semibold">
                     {item.name === 'Natal' ? '🎄' : '🥂'} {item.name}
                   </div>
-                  <div className="text-[10px] text-[#928c80] mt-1">
+                  <div className="text-[10px] text-muted mt-1">
                     {formatMoney(item.adultPriceCents)} / adulto ·{' '}
                     {formatMoney(item.childPriceCents)} / criança
                   </div>
@@ -466,16 +466,16 @@ export function ReservationModal({
                   set: setAdults,
                 },
               ].map((item) => (
-                <div className="rounded-xl border border-[#ebe8df] p-3" key={item.key}>
+                <div className="rounded-xl border border-line p-3" key={item.key}>
                   <div className="text-xs font-semibold">{item.label}</div>
-                  <div className="text-[10px] text-[#999386]">{item.sub}</div>
-                  <div className="mt-3 flex items-stretch overflow-hidden rounded-xl border border-[#e8e4da] bg-white focus-within:border-[#aa956f] focus-within:ring-[3px] focus-within:ring-[rgba(170,149,111,0.16)]">
+                  <div className="text-[10px] text-faint">{item.sub}</div>
+                  <div className="mt-3 flex items-stretch overflow-hidden rounded-xl border border-line-strong bg-surface focus-within:border-gold focus-within:ring-[3px] focus-within:ring-[rgba(170,149,111,0.16)]">
                     <button
                       type="button"
                       onClick={() => item.set(Math.max(0, item.value - 1))}
                       disabled={item.value <= 0}
                       aria-label={`Diminuir ${item.label}`}
-                      className="flex h-12 w-12 shrink-0 items-center justify-center text-[#8b7652] transition hover:bg-[#f6f2e9] disabled:cursor-not-allowed disabled:opacity-30"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center text-gold transition hover:bg-gold-soft disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <Minus size={20} strokeWidth={2.5} />
                     </button>
@@ -485,7 +485,7 @@ export function ReservationModal({
                       max={200}
                       inputMode="numeric"
                       aria-label={`Quantidade — ${item.label}`}
-                      className="counter-input h-12 w-full min-w-0 border-0 bg-transparent text-center text-lg font-semibold text-[#28261f] outline-none"
+                      className="counter-input h-12 w-full min-w-0 border-0 bg-transparent text-center text-lg font-semibold text-ink outline-none"
                       value={item.value}
                       onChange={(eventInput) =>
                         item.set(Math.max(0, Math.trunc(Number(eventInput.target.value) || 0)))
@@ -496,7 +496,7 @@ export function ReservationModal({
                       onClick={() => item.set(Math.min(200, item.value + 1))}
                       disabled={item.value >= 200}
                       aria-label={`Aumentar ${item.label}`}
-                      className="flex h-12 w-12 shrink-0 items-center justify-center text-[#8b7652] transition hover:bg-[#f6f2e9] disabled:cursor-not-allowed disabled:opacity-30"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center text-gold transition hover:bg-gold-soft disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <Plus size={20} strokeWidth={2.5} />
                     </button>
@@ -549,7 +549,7 @@ export function ReservationModal({
                   {reservation.dataQualityFlags.map((flag) => (
                     <span
                       key={flag}
-                      className="rounded-full bg-white/70 border border-amber-200 px-2 py-0.5 text-[10px]"
+                      className="rounded-full bg-surface border border-amber-200 px-2 py-0.5 text-[10px]"
                     >
                       {FLAG_LABELS[flag] ?? flag}
                     </span>
@@ -559,8 +559,8 @@ export function ReservationModal({
             </div>
           )}
 
-          <section className="rounded-xl bg-[#f6f4ee] p-4">
-            <div className="flex flex-wrap justify-between gap-2 text-xs text-[#827d70]">
+          <section className="rounded-xl bg-surface-soft p-4">
+            <div className="flex flex-wrap justify-between gap-2 text-xs text-muted">
               <span>Resumo financeiro</span>
               <span>
                 {adults} adulto(s) · {children} criança(s) pagante(s) · {courtesy} cortesia(s)
@@ -568,25 +568,25 @@ export function ReservationModal({
             </div>
             <div className="flex flex-wrap items-end justify-between gap-3 mt-2">
               <div>
-                <div className="text-[10px] text-[#928c80]">Valor total</div>
+                <div className="text-[10px] text-muted">Valor total</div>
                 <div className="text-2xl font-semibold">{formatMoney(calculatedTotal)}</div>
                 {reservation?.isHistorical && !recalculateHistorical && (
-                  <div className="text-[10px] text-[#928c80]">valor histórico preservado</div>
+                  <div className="text-[10px] text-muted">valor histórico preservado</div>
                 )}
               </div>
               <StatusPill status={previewStatus} />
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-3 border-t border-[#e7e2d6]">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-3 border-t border-line-strong">
               <div>
-                <div className="text-[10px] text-[#928c80]">Recebido</div>
+                <div className="text-[10px] text-muted">Recebido</div>
                 <div className="text-sm font-semibold">{formatMoney(previewPaid)}</div>
               </div>
               <div>
-                <div className="text-[10px] text-[#928c80]">Saldo pendente</div>
+                <div className="text-[10px] text-muted">Saldo pendente</div>
                 <div className="text-sm font-semibold">{formatMoney(previewBalance)}</div>
               </div>
               <div>
-                <div className="text-[10px] text-[#928c80]">Crédito</div>
+                <div className="text-[10px] text-muted">Crédito</div>
                 <div className={`text-sm font-semibold ${previewCredit > 0 ? 'text-emerald-700' : ''}`}>
                   {formatMoney(previewCredit)}
                 </div>
@@ -595,38 +595,38 @@ export function ReservationModal({
           </section>
 
           {editing ? (
-            <section className="border-t border-[#efede7] pt-5">
+            <section className="border-t border-line pt-5">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="eyebrow">LANÇAMENTOS</div>
                   <h3 className="font-semibold mt-1">Histórico de pagamentos</h3>
                 </div>
-                <div className="text-xs text-[#8b867a]">
+                <div className="text-xs text-muted">
                   {payments.length} lançamento(s)
                 </div>
               </div>
               <div className="mt-3 space-y-2">
                 {payments.length === 0 ? (
-                  <p className="text-xs text-[#999386] bg-[#faf9f6] border border-[#efede7] rounded-lg px-3 py-3">
+                  <p className="text-xs text-faint bg-surface-soft border border-line rounded-lg px-3 py-3">
                     Nenhum pagamento lançado.
                   </p>
                 ) : (
                   payments.map((payment) => (
                     <div
                       key={payment.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efede7] px-3 py-2.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2.5"
                     >
                       <div>
                         <div className="text-xs font-semibold">
                           {formatMoney(payment.amountCents)}{' '}
-                          <span className="font-normal text-[#8b867a]">
+                          <span className="font-normal text-muted">
                             · {PAYMENT_METHODS.find((item) => item.value === payment.method)?.label}
                           </span>
                           {payment.origin === 'imported' && (
-                            <span className="ml-2 pill bg-[#f4f2ec] text-[#917b56]">Importado</span>
+                            <span className="ml-2 pill bg-surface-soft text-gold">Importado</span>
                           )}
                         </div>
-                        <div className="text-[10px] text-[#999386] mt-0.5">
+                        <div className="text-[10px] text-faint mt-0.5">
                           {payment.paidAt}
                           {payment.note ? ` · ${payment.note}` : ''}
                         </div>
@@ -643,13 +643,13 @@ export function ReservationModal({
                   ))
                 )}
               </div>
-              <div className="mt-4 rounded-xl border border-[#ebe8df] p-3">
+              <div className="mt-4 rounded-xl border border-line p-3">
                 <div className="text-xs font-semibold mb-2 flex items-center gap-1.5">
                   <Plus size={14} /> Lançar novo pagamento
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <div>
-                    <label className="text-[10px] text-[#8b867a] block mb-1">Valor (R$)</label>
+                    <label className="text-[10px] text-muted block mb-1">Valor (R$)</label>
                     <input
                       className="field"
                       inputMode="decimal"
@@ -659,7 +659,7 @@ export function ReservationModal({
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-[#8b867a] block mb-1">Forma</label>
+                    <label className="text-[10px] text-muted block mb-1">Forma</label>
                     <select
                       className="field"
                       value={paymentMethod}
@@ -675,7 +675,7 @@ export function ReservationModal({
                     </select>
                   </div>
                   <div>
-                    <label className="text-[10px] text-[#8b867a] block mb-1">Data</label>
+                    <label className="text-[10px] text-muted block mb-1">Data</label>
                     <input
                       type="date"
                       className="field"
@@ -684,7 +684,7 @@ export function ReservationModal({
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-[#8b867a] block mb-1">Observação</label>
+                    <label className="text-[10px] text-muted block mb-1">Observação</label>
                     <input
                       className="field"
                       value={paymentNote}
@@ -705,7 +705,7 @@ export function ReservationModal({
               </div>
             </section>
           ) : (
-            <section className="border-t border-[#efede7] pt-5">
+            <section className="border-t border-line pt-5">
               <h3 className="font-semibold text-sm">Pagamento inicial (opcional)</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
                 <Field
@@ -750,7 +750,7 @@ export function ReservationModal({
           )}
 
           {editing && (
-            <section className="border-t border-[#efede7] pt-5">
+            <section className="border-t border-line pt-5">
               <div className="eyebrow">AJUSTE ADMINISTRATIVO</div>
               <h3 className="font-semibold mt-1">Status e situações especiais</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">

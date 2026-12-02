@@ -79,7 +79,7 @@ export default function EmployeesPage() {
 
       <div className="panel p-4 mb-4 flex flex-col md:flex-row md:items-end gap-3">
         <div className="flex-1 max-w-xs">
-          <label className="text-[10px] font-semibold text-[#8b867a] block mb-1.5">Evento</label>
+          <label className="text-[10px] font-semibold text-muted block mb-1.5">Evento</label>
           <select className="field" value={eventId} onChange={(event) => setEventId(event.target.value)}>
             <option value="all">Todos os eventos</option>
             {data.events.map((event) => (
@@ -97,7 +97,7 @@ export default function EmployeesPage() {
           />
           Incluir lista de espera no ranking
         </label>
-        <span className="text-[10px] text-[#999386] md:ml-auto pb-2.5">
+        <span className="text-[10px] text-faint md:ml-auto pb-2.5">
           Critério: quantidade de reservas válidas; desempate pelo faturamento previsto.
         </span>
       </div>
@@ -107,27 +107,27 @@ export default function EmployeesPage() {
           {top.map((row, index) => (
             <div key={row.employee.id} className="panel p-5">
               <div className="flex items-center justify-between">
-                <span className="pill bg-[#f4f2ec] text-[#917b56]">{index + 1}º lugar</span>
-                <Trophy size={16} className={index === 0 ? 'text-[#a8894f]' : 'text-[#c4baa6]'} />
+                <span className="pill bg-surface-soft text-gold">{index + 1}º lugar</span>
+                <Trophy size={16} className={index === 0 ? 'text-gold' : 'text-faint'} />
               </div>
               <div className="text-lg font-semibold mt-3">{row.employee.name}</div>
-              <div className="text-xs text-[#8b867a] mt-1">
+              <div className="text-xs text-muted mt-1">
                 {row.count} reservas · {row.people} pessoas
               </div>
               <div className="text-sm font-semibold mt-3">{formatMoney(row.revenue)}</div>
-              <div className="text-[10px] text-[#999386]">{formatMoney(row.received)} recebidos</div>
+              <div className="text-[10px] text-faint">{formatMoney(row.received)} recebidos</div>
             </div>
           ))}
         </div>
       )}
 
       <div className="panel overflow-hidden">
-        <div className="p-5 border-b border-[#efede7] flex flex-wrap justify-between gap-2 items-center">
+        <div className="p-5 border-b border-line flex flex-wrap justify-between gap-2 items-center">
           <div>
             <div className="eyebrow">RANKING COMPLETO</div>
             <h2 className="font-semibold mt-1">Desempenho por funcionário</h2>
           </div>
-          <span className="text-[10px] text-[#999386]">{data.employees.length} cadastrados</span>
+          <span className="text-[10px] text-faint">{data.employees.length} cadastrados</span>
         </div>
 
         {ranking.length === 0 ? (
@@ -164,17 +164,17 @@ export default function EmployeesPage() {
               </thead>
               <tbody>
                 {ranking.map((row, index) => (
-                  <tr key={row.employee.id} className="hover:bg-[#fbfaf7]">
+                  <tr key={row.employee.id} className="hover:bg-surface-raised">
                     <td>
                       <div className="font-semibold flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-full bg-[#f3f2ed] text-[#8e897d] inline-flex items-center justify-center text-[10px] font-bold">
+                        <span className="w-6 h-6 rounded-full bg-surface-muted text-muted inline-flex items-center justify-center text-[10px] font-bold">
                           {index + 1}
                         </span>
                         {row.employee.name}
                       </div>
-                      <div className="h-1.5 bg-[#f1efe9] rounded-full mt-2 overflow-hidden max-w-[220px]">
+                      <div className="h-1.5 bg-surface-muted rounded-full mt-2 overflow-hidden max-w-[220px]">
                         <div
-                          className="h-full bg-[#a08a63]"
+                          className="h-full bg-gold"
                           style={{ width: `${Math.max(1, (row.count / maxCount) * 100)}%` }}
                         />
                       </div>
@@ -184,7 +184,7 @@ export default function EmployeesPage() {
                         className={`pill ${
                           row.employee.active
                             ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-slate-100 text-slate-600'
+                            : 'bg-surface-muted text-ink-soft'
                         }`}
                       >
                         {row.employee.active ? 'Ativo' : 'Inativo'}
@@ -223,7 +223,7 @@ export default function EmployeesPage() {
         )}
       </div>
 
-      <p className="text-[11px] text-[#999386] mt-3">
+      <p className="text-[11px] text-faint mt-3">
         Para manter o ranking correto, selecione o funcionário responsável em cada reserva. Ajustes
         manuais e alterações de estado são registrados na auditoria.
       </p>

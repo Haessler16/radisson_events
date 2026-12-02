@@ -5,7 +5,7 @@ const styles: Record<ReservationStatus, string> = {
   'Pagamento parcial': 'bg-amber-50 text-amber-700',
   'Aguardando pagamento': 'bg-orange-50 text-orange-700',
   Cancelado: 'bg-rose-50 text-rose-700',
-  'Lista de espera': 'bg-slate-100 text-slate-600',
+  'Lista de espera': 'bg-surface-muted text-ink-soft',
 };
 
 export function StatusPill({ status }: { status: ReservationStatus }) {

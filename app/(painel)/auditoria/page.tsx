@@ -74,7 +74,7 @@ export default function AuditPage() {
 
       <div className="panel p-4 mb-4 grid grid-cols-1 md:grid-cols-[1fr_220px] gap-3">
         <div className="relative">
-          <Search size={15} className="absolute left-3 top-3.5 text-[#aaa394]" />
+          <Search size={15} className="absolute left-3 top-3.5 text-faint" />
           <input
             className="field pl-9"
             value={query}
@@ -99,9 +99,9 @@ export default function AuditPage() {
       </div>
 
       <div className="panel overflow-hidden">
-        <div className="p-4 flex flex-wrap justify-between gap-2 border-b border-[#f1efe9]">
-          <span className="text-xs text-[#898477]">{logs.length} registro(s) exibidos</span>
-          <span className="text-[10px] text-[#999386] flex items-center gap-1">
+        <div className="p-4 flex flex-wrap justify-between gap-2 border-b border-line">
+          <span className="text-xs text-muted">{logs.length} registro(s) exibidos</span>
+          <span className="text-[10px] text-faint flex items-center gap-1">
             <ShieldCheck size={12} /> Últimos 200 eventos
           </span>
         </div>
@@ -113,11 +113,11 @@ export default function AuditPage() {
             description="As próximas alterações de reservas, pagamentos e informações aparecerão aqui."
           />
         ) : (
-          <div className="divide-y divide-[#f1efe9]">
+          <div className="divide-y divide-line">
             {logs.map((log) => (
               <details key={log.id} className="group">
-                <summary className="cursor-pointer list-none p-4 hover:bg-[#fbfaf7] flex flex-wrap items-start gap-3">
-                  <span className="h-8 w-8 rounded-lg bg-[#f4f2ec] text-[#917b56] flex items-center justify-center shrink-0">
+                <summary className="cursor-pointer list-none p-4 hover:bg-surface-raised flex flex-wrap items-start gap-3">
+                  <span className="h-8 w-8 rounded-lg bg-surface-soft text-gold flex items-center justify-center shrink-0">
                     <History size={14} />
                   </span>
                   <div className="flex-1 min-w-[200px]">
@@ -125,21 +125,21 @@ export default function AuditPage() {
                       <span className="text-sm font-semibold">
                         {ACTION_LABELS[log.action] ?? log.action}
                       </span>
-                      <span className="pill bg-[#f4f2ec] text-[#917b56]">
+                      <span className="pill bg-surface-soft text-gold">
                         {ENTITY_LABELS[log.entityType] ?? log.entityType}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#8b867a] mt-1">
+                    <div className="text-[11px] text-muted mt-1">
                       {summarize(log)} · por {log.actorLabel}
                     </div>
                   </div>
-                  <div className="text-[10px] text-[#999386] whitespace-nowrap">
+                  <div className="text-[10px] text-faint whitespace-nowrap">
                     {new Date(log.createdAt).toLocaleString('pt-BR')}
                   </div>
                 </summary>
                 <div className="px-4 pb-4 pl-[60px]">
-                  <div className="text-[10px] text-[#999386] mb-1">Identificador: {log.entityId}</div>
-                  <pre className="text-[10px] leading-relaxed bg-[#faf9f6] border border-[#efede7] rounded-lg p-3 overflow-auto max-h-72 text-[#5f5a4f]">
+                  <div className="text-[10px] text-faint mb-1">Identificador: {log.entityId}</div>
+                  <pre className="text-[10px] leading-relaxed bg-surface-soft border border-line rounded-lg p-3 overflow-auto max-h-72 text-ink-soft">
                     {JSON.stringify(
                       {
                         antes: log.beforeState,

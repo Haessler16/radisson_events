@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AppProvider } from '@/components/app-provider';
-import { Shell } from '@/components/shell';
+import { Sidebar } from '@/components/shell';
 import { supabaseConfigured } from '@/lib/supabase/env';
 import { createClient } from '@/lib/supabase/server';
 
@@ -18,7 +18,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
 
   return (
     <AppProvider>
-      <Shell>{children}</Shell>
+      <Sidebar>{children}</Sidebar>
     </AppProvider>
   );
 }

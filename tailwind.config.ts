@@ -1,18 +1,34 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
+  darkMode: 'class',
   content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        ink: '#25241F',
-        muted: '#817D72',
-        gold: '#9B835B',
-        olive: '#B8B9A7',
-        cream: '#F7F5F0',
-        line: '#E9E5DC',
+        canvas: 'var(--canvas)',
+        surface: {
+          DEFAULT: 'var(--surface)',
+          soft: 'var(--surface-soft)',
+          muted: 'var(--surface-muted)',
+          raised: 'var(--surface-raised)',
+        },
+        ink: { DEFAULT: 'var(--ink)', soft: 'var(--ink-soft)' },
+        muted: 'var(--muted)',
+        faint: 'var(--faint)',
+        line: { DEFAULT: 'var(--line)', strong: 'var(--line-strong)' },
+        gold: {
+          DEFAULT: 'var(--gold)',
+          strong: 'var(--gold-strong)',
+          soft: 'var(--gold-soft)',
+        },
+        'on-accent': 'var(--on-accent)',
+        olive: { DEFAULT: 'var(--olive)', soft: 'var(--olive-soft)' },
+        danger: { DEFAULT: 'var(--danger)', soft: 'var(--danger-soft)' },
+        natal: { DEFAULT: 'var(--natal)', soft: 'var(--natal-soft)' },
+        reveillon: 'var(--reveillon)',
       },
-      boxShadow: { soft: '0 12px 36px rgba(48,43,32,.06)' },
+      boxShadow: { soft: 'var(--shadow-panel)' },
     },
   },
   plugins: [],
