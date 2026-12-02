@@ -12,7 +12,8 @@ export async function PATCH(
     await requireAuth(request);
     const { id } = await context.params;
     const payload = await readJson(request, employeeUpdateSchema);
-    await getStore().updateEmployee(id, payload, actorFromRequest(request));
+    const store = await getStore(request);
+    await store.updateEmployee(id, payload, actorFromRequest(request));
     return json({ ok: true });
   });
 }

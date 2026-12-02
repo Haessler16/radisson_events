@@ -20,6 +20,7 @@ type SessionInfo = {
   authenticated: boolean;
   store: 'json' | 'supabase';
   demoMode: boolean;
+  method: 'supabase' | 'pin' | 'open';
 };
 
 type AppContextValue = {
@@ -47,6 +48,11 @@ export function useApp(): AppContextValue {
 }
 
 const ACTOR_STORAGE_KEY = 'radisson.actor';
+
+const SUPABASE_AUTH = Boolean(
+  process.env.NEXT_PUBLIC_SUPABASE_URL &&
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -79,6 +85,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const redirectToLogin = useCallback(() => {
+    window.location.href = '/login';
+  }, []);
+
   const loadState = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
     try {
@@ -89,6 +99,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (requestError instanceof ApiError && requestError.status === 401) {
         setSession((current) => (current ? { ...current, authenticated: false } : current));
         setData(null);
+        if (SUPABASE_AUTH) redirectToLogin();
       } else {
         const message =
           requestError instanceof Error ? requestError.message : 'Falha ao carregar os dados.';
@@ -98,7 +109,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setRefreshing(false);
     }
-  }, [notify]);
+  }, [notify, redirectToLogin]);
 
   const bootstrap = useCallback(async () => {
     setLoading(true);
@@ -107,6 +118,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSession(info);
       if (info.authenticated) {
         await loadState(true);
+      } else if (info.method === 'supabase') {
+        redirectToLogin();
       }
     } catch (requestError) {
       setError(
@@ -115,7 +128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [loadState]);
+  }, [loadState, redirectToLogin]);
 
   useEffect(() => {
     void bootstrap();
@@ -195,11 +208,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (requestError) {
         if (requestError instanceof ApiError && requestError.status === 401) {
           setSession((current) => (current ? { ...current, authenticated: false } : current));
+          if (SUPABASE_AUTH) redirectToLogin();
         }
         throw requestError;
       }
     },
-    [currentActor, loadState],
+    [currentActor, loadState, redirectToLogin],
   );
 
   const login = useCallback(
@@ -219,7 +233,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await apiFetch('/api/session', { method: 'DELETE' });
     setData(null);
     setSession((current) => (current ? { ...current, authenticated: false } : current));
-  }, []);
+    if (SUPABASE_AUTH) redirectToLogin();
+  }, [redirectToLogin]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -269,6 +284,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   if (session?.required && !session.authenticated) {
+    if (SUPABASE_AUTH) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#f7f6f2]">
+          <div className="text-center">
+            <div className="text-2xl tracking-[.22em] font-light text-[#827052]">RADISSON</div>
+            <div className="eyebrow mt-2">REDIRECIONANDO PARA O LOGIN</div>
+          </div>
+        </div>
+      );
+    }
     return (
       <>
         <PinGate onLogin={login} />

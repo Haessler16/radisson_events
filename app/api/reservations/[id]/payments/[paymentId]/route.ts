@@ -10,7 +10,8 @@ export async function DELETE(
   return handleRoute(async () => {
     await requireAuth(request);
     const { id, paymentId } = await context.params;
-    await getStore().deletePayment(id, paymentId, actorFromRequest(request));
+    const store = await getStore(request);
+    await store.deletePayment(id, paymentId, actorFromRequest(request));
     return json({ ok: true });
   });
 }

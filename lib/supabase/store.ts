@@ -19,7 +19,7 @@ import type {
   ReservationStateInput,
   UpdateReservationInput,
 } from '../store/types';
-import { SupabaseRest, eq, getSupabaseConfig } from './rest';
+import { SupabaseRest, eq, type SupabaseConfig } from './rest';
 import {
   auditToRow,
   employeeToRow,
@@ -62,9 +62,7 @@ export class SupabaseStore implements DataStore {
   readonly kind = 'supabase' as const;
   private readonly rest: SupabaseRest;
 
-  constructor() {
-    const config = getSupabaseConfig();
-    if (!config) throw new Error('Supabase não configurado.');
+  constructor(config: SupabaseConfig) {
     this.rest = new SupabaseRest(config);
   }
 

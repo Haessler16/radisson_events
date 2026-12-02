@@ -1,8 +1,9 @@
 -- Radisson Eventos — schema inicial
 -- Execute no SQL Editor do Supabase ou via `supabase db push`.
 -- Valores monetários são SEMPRE inteiros em centavos.
--- RLS habilitado em todas as tabelas. O aplicativo acessa o banco apenas pelo servidor
--- Next.js usando a service role key (nunca exposta ao navegador).
+-- RLS habilitado em todas as tabelas. O aplicativo acessa o banco pelo servidor
+-- Next.js com a sessão do usuário (role `authenticated`, RLS aplicado). A service
+-- role fica apenas como fallback de sistema e nunca é exposta ao navegador.
 
 create extension if not exists pgcrypto;
 
@@ -184,7 +185,7 @@ alter table public.import_batches enable row level security;
 alter table public.app_settings enable row level security;
 
 -- Não há políticas para o papel `anon`: qualquer acesso direto com a chave anônima
--- é negado. O servidor usa a service role key, que ignora RLS, e aplica a sessão/PIN.
+-- é negado. O servidor usa a sessão do usuário (`authenticated`) e aplica RLS.
 revoke all on all tables in schema public from anon;
 
 -- Políticas para um futuro login operacional compartilhado via Supabase Auth.

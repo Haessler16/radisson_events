@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   return handleRoute(async () => {
     await requireAuth(request);
     const payload = await readJson(request, createReservationSchema);
-    const store = getStore();
+    const store = await getStore(request);
     const reservation = await store.createReservation(payload, actorFromRequest(request));
     return json({ reservation }, { status: 201 });
   });

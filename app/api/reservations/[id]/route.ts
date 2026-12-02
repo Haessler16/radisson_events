@@ -12,7 +12,8 @@ export async function PATCH(
     await requireAuth(request);
     const { id } = await context.params;
     const payload = await readJson(request, updateReservationSchema);
-    const reservation = await getStore().updateReservation(
+    const store = await getStore(request);
+    const reservation = await store.updateReservation(
       id,
       payload,
       actorFromRequest(request),

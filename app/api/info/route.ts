@@ -8,7 +8,8 @@ export async function PUT(request: Request) {
   return handleRoute(async () => {
     await requireAuth(request);
     const payload = await readJson(request, infoBlocksSchema);
-    const blocks = await getStore().saveInfoBlocks(payload.blocks, actorFromRequest(request));
+    const store = await getStore(request);
+    const blocks = await store.saveInfoBlocks(payload.blocks, actorFromRequest(request));
     return json({ blocks });
   });
 }

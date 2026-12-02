@@ -12,7 +12,8 @@ export async function POST(
     await requireAuth(request);
     const { id } = await context.params;
     const payload = await readJson(request, paymentSchema);
-    const payment = await getStore().addPayment(id, payload, actorFromRequest(request));
+    const store = await getStore(request);
+    const payment = await store.addPayment(id, payload, actorFromRequest(request));
     return json({ payment }, { status: 201 });
   });
 }

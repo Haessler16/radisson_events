@@ -2,14 +2,29 @@ import { AppError } from '../store/audit';
 
 export type SupabaseConfig = {
   url: string;
-  serviceRoleKey: string;
+  apiKey: string;
+  accessToken?: string;
 };
 
-export function getSupabaseConfig(): SupabaseConfig | null {
+export function getSupabaseUrl(): string | null {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  return url ? url.replace(/\/$/, '') : null;
+}
+
+export function getSupabasePublishableKey(): string | null {
+  return process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || null;
+}
+
+export function getServiceRoleConfig(): SupabaseConfig | null {
+  const url = getSupabaseUrl();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceRoleKey) return null;
-  return { url: url.replace(/\/$/, ''), serviceRoleKey };
+  return { url, apiKey: serviceRoleKey, accessToken: serviceRoleKey };
+}
+
+/** @deprecated Use getServiceRoleConfig() para chamadas de sistema. */
+export function getSupabaseConfig(): SupabaseConfig | null {
+  return getServiceRoleConfig();
 }
 
 export class SupabaseRest {
@@ -19,8 +34,8 @@ export class SupabaseRest {
   constructor(config: SupabaseConfig) {
     this.baseUrl = `${config.url}/rest/v1`;
     this.headers = {
-      apikey: config.serviceRoleKey,
-      Authorization: `Bearer ${config.serviceRoleKey}`,
+      apikey: config.apiKey,
+      Authorization: `Bearer ${config.accessToken ?? config.apiKey}`,
       'Content-Type': 'application/json',
     };
   }

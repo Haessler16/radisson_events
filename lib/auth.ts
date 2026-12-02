@@ -1,3 +1,6 @@
+import { supabaseConfigured } from './supabase/env';
+import { getRequestSession } from './supabase/request';
+
 const COOKIE_NAME = 'radisson_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 12;
 
@@ -27,7 +30,12 @@ async function sha256(value: string): Promise<string> {
 }
 
 export function authRequired(): boolean {
-  return Boolean(process.env.APP_ACCESS_PIN);
+  return supabaseConfigured() || Boolean(process.env.APP_ACCESS_PIN);
+}
+
+async function hasSupabaseSession(request: Request): Promise<boolean> {
+  if (!supabaseConfigured()) return false;
+  return Boolean(await getRequestSession(request));
 }
 
 function sessionSecret(): string {
@@ -39,7 +47,7 @@ function sessionSecret(): string {
 
 export async function verifyPin(pin: string): Promise<boolean> {
   const expected = process.env.APP_ACCESS_PIN;
-  if (!expected) return true;
+  if (!expected) return false;
   const [givenHash, expectedHash] = await Promise.all([sha256(pin), sha256(expected)]);
   if (givenHash.length !== expectedHash.length) return false;
   let difference = 0;
@@ -57,7 +65,7 @@ export async function createSessionToken(): Promise<string> {
 }
 
 export async function verifySessionToken(token: string | undefined | null): Promise<boolean> {
-  if (!authRequired()) return true;
+  if (!process.env.APP_ACCESS_PIN) return false;
   if (!token) return false;
   const parts = token.split('.');
   if (parts.length !== 3) return false;
@@ -84,7 +92,9 @@ export function readCookie(request: Request, name = COOKIE_NAME): string | null 
 }
 
 export async function isAuthenticated(request: Request): Promise<boolean> {
+  if (await hasSupabaseSession(request)) return true;
   if (!authRequired()) return true;
+  if (!process.env.APP_ACCESS_PIN) return false;
   return verifySessionToken(readCookie(request));
 }
 

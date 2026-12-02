@@ -1,7 +1,21 @@
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { AppProvider } from '@/components/app-provider';
 import { Shell } from '@/components/shell';
+import { supabaseConfigured } from '@/lib/supabase/env';
+import { createClient } from '@/lib/supabase/server';
 
-export default function PanelLayout({ children }: { children: React.ReactNode }) {
+export default async function PanelLayout({ children }: { children: React.ReactNode }) {
+  if (supabaseConfigured()) {
+    const cookieStore = await cookies();
+    const supabase = createClient(cookieStore);
+    const { data } = await supabase.auth.getClaims();
+
+    if (!data?.claims) {
+      redirect('/login');
+    }
+  }
+
   return (
     <AppProvider>
       <Shell>{children}</Shell>

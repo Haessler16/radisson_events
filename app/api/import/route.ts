@@ -8,7 +8,8 @@ export async function POST(request: Request) {
   return handleRoute(async () => {
     await requireAuth(request);
     const payload = await readJson(request, importCommitSchema);
-    const result = await getStore().commitImport(payload, actorFromRequest(request));
+    const store = await getStore(request);
+    const result = await store.commitImport(payload, actorFromRequest(request));
     return json({ result }, { status: 201 });
   });
 }

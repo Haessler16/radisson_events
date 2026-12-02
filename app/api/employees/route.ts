@@ -8,7 +8,8 @@ export async function POST(request: Request) {
   return handleRoute(async () => {
     await requireAuth(request);
     const payload = await readJson(request, employeeCreateSchema);
-    const employee = await getStore().createEmployee(payload.name, actorFromRequest(request));
+    const store = await getStore(request);
+    const employee = await store.createEmployee(payload.name, actorFromRequest(request));
     return json({ employee }, { status: 201 });
   });
 }
