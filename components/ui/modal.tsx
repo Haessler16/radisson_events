@@ -1,0 +1,84 @@
+'use client';
+
+import { useEffect, useRef, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
+import { X } from 'lucide-react';
+
+export function Modal({
+  title,
+  eyebrow,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  maxWidth = 'max-w-[820px]',
+  labelledBy = 'modal-title',
+}: {
+  title: ReactNode;
+  eyebrow: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  maxWidth?: string;
+  labelledBy?: string;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusable = panelRef.current?.querySelector<HTMLElement>(
+      'input:not([type="hidden"]), select, textarea, button',
+    );
+    focusable?.focus();
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose]);
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3 md:p-6"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <motion.div
+        ref={panelRef}
+        initial={{ y: 20, scale: 0.98 }}
+        animate={{ y: 0, scale: 1 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        className={`bg-white rounded-2xl w-full ${maxWidth} max-h-[94vh] overflow-auto shadow-2xl`}
+      >
+        <div className="p-5 md:p-6 border-b border-[#efede7] flex justify-between items-start gap-3 sticky top-0 bg-white z-10">
+          <div>
+            <div className="eyebrow">{eyebrow}</div>
+            <h2 id={labelledBy} className="text-xl font-semibold mt-1">
+              {title}
+            </h2>
+            {subtitle && <p className="text-xs text-[#928c80] mt-1">{subtitle}</p>}
+          </div>
+          <button className="btn-quiet !p-2" onClick={onClose} aria-label="Fechar">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="p-5 md:p-6">{children}</div>
+        {footer && (
+          <div className="p-5 border-t border-[#efede7] flex flex-wrap justify-end gap-2 sticky bottom-0 bg-white">
+            {footer}
+          </div>
+        )}
+      </motion.div>
+    </motion.div>
+  );
+}

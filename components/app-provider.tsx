@@ -1,0 +1,286 @@
+'use client';
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { Actor, DataSnapshot } from '@/lib/domain/types';
+import { ApiError, apiFetch } from '@/lib/client-api';
+import { PinGate } from './pin-gate';
+import { Toasts, type ToastItem } from './toasts';
+
+type SessionInfo = {
+  required: boolean;
+  authenticated: boolean;
+  store: 'json' | 'supabase';
+  demoMode: boolean;
+};
+
+type AppContextValue = {
+  data: DataSnapshot | null;
+  session: SessionInfo | null;
+  loading: boolean;
+  refreshing: boolean;
+  error: string | null;
+  actor: Actor;
+  actorEmployeeId: string;
+  setActorEmployeeId: (id: string) => void;
+  refresh: (options?: { silent?: boolean }) => Promise<void>;
+  mutate: <T>(path: string, method: string, body?: unknown) => Promise<T>;
+  login: (pin: string) => Promise<void>;
+  logout: () => Promise<void>;
+  notify: (message: string, tone?: 'success' | 'error' | 'info') => void;
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function useApp(): AppContextValue {
+  const context = useContext(AppContext);
+  if (!context) throw new Error('useApp deve ser usado dentro de AppProvider.');
+  return context;
+}
+
+const ACTOR_STORAGE_KEY = 'radisson.actor';
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [data, setData] = useState<DataSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [actorId, setActorId] = useState('');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const actorIdRef = useRef('');
+  const dataRef = useRef<DataSnapshot | null>(null);
+  const sessionRef = useRef<SessionInfo | null>(null);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const notify = useCallback(
+    (message: string, tone: 'success' | 'error' | 'info' = 'success') => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      setToasts((current) => [...current, { id, message, tone }]);
+      window.setTimeout(() => {
+        setToasts((current) => current.filter((toast) => toast.id !== id));
+      }, 5200);
+    },
+    [],
+  );
+
+  const loadState = useCallback(async (silent = false) => {
+    if (!silent) setRefreshing(true);
+    try {
+      const snapshot = await apiFetch<DataSnapshot & { store: string }>('/api/state');
+      setData(snapshot);
+      setError(null);
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 401) {
+        setSession((current) => (current ? { ...current, authenticated: false } : current));
+        setData(null);
+      } else {
+        const message =
+          requestError instanceof Error ? requestError.message : 'Falha ao carregar os dados.';
+        setError(message);
+        if (!silent) notify(message, 'error');
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [notify]);
+
+  const bootstrap = useCallback(async () => {
+    setLoading(true);
+    try {
+      const info = await apiFetch<SessionInfo>('/api/session');
+      setSession(info);
+      if (info.authenticated) {
+        await loadState(true);
+      }
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error ? requestError.message : 'Falha ao iniciar a aplicação.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [loadState]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (!session?.authenticated) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadState(true);
+      }
+    }, 12_000);
+    const onFocus = () => void loadState(true);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [session?.authenticated, loadState]);
+
+  useEffect(() => {
+    if (!data) return;
+    const stored = window.localStorage.getItem(ACTOR_STORAGE_KEY) || '';
+    const active = data.employees.filter((employee) => employee.active);
+    const preferred =
+      active.find((employee) => employee.id === actorIdRef.current) ||
+      active.find((employee) => employee.id === stored) ||
+      active[0];
+    if (preferred) {
+      actorIdRef.current = preferred.id;
+      setActorId(preferred.id);
+    }
+  }, [data]);
+
+  const setActorEmployeeId = useCallback((id: string) => {
+    actorIdRef.current = id;
+    setActorId(id);
+    window.localStorage.setItem(ACTOR_STORAGE_KEY, id);
+  }, []);
+
+  const actor = useMemo<Actor>(() => {
+    const employee = data?.employees.find((item) => item.id === actorId);
+    return {
+      employeeId: employee?.id ?? null,
+      label: employee?.name ?? 'Operação compartilhada',
+    };
+  }, [actorId, data?.employees]);
+
+  const currentActor = useCallback((): Actor => {
+    const employee = dataRef.current?.employees.find((item) => item.id === actorIdRef.current);
+    return {
+      employeeId: employee?.id ?? null,
+      label: employee?.name ?? 'Operação compartilhada',
+    };
+  }, []);
+
+  const refresh = useCallback(
+    async (options?: { silent?: boolean }) => {
+      await loadState(options?.silent ?? false);
+    },
+    [loadState],
+  );
+
+  const mutate = useCallback(
+    async <T,>(path: string, method: string, body?: unknown): Promise<T> => {
+      try {
+        const result = await apiFetch<T>(
+          path,
+          {
+            method,
+            body: body === undefined ? undefined : JSON.stringify(body),
+          },
+          currentActor(),
+        );
+        await loadState(true);
+        return result;
+      } catch (requestError) {
+        if (requestError instanceof ApiError && requestError.status === 401) {
+          setSession((current) => (current ? { ...current, authenticated: false } : current));
+        }
+        throw requestError;
+      }
+    },
+    [currentActor, loadState],
+  );
+
+  const login = useCallback(
+    async (pin: string) => {
+      await apiFetch<{ ok: true }>('/api/session', {
+        method: 'POST',
+        body: JSON.stringify({ pin }),
+      });
+      const info = await apiFetch<SessionInfo>('/api/session');
+      setSession(info);
+      await loadState(true);
+    },
+    [loadState],
+  );
+
+  const logout = useCallback(async () => {
+    await apiFetch('/api/session', { method: 'DELETE' });
+    setData(null);
+    setSession((current) => (current ? { ...current, authenticated: false } : current));
+  }, []);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      data,
+      session,
+      loading,
+      refreshing,
+      error,
+      actor,
+      actorEmployeeId: actorId,
+      setActorEmployeeId,
+      refresh,
+      mutate,
+      login,
+      logout,
+      notify,
+    }),
+    [
+      data,
+      session,
+      loading,
+      refreshing,
+      error,
+      actor,
+      actorId,
+      setActorEmployeeId,
+      refresh,
+      mutate,
+      login,
+      logout,
+      notify,
+    ],
+  );
+
+  if (loading && !session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f7f6f2]">
+        <div className="text-center">
+          <div className="text-2xl tracking-[.22em] font-light text-[#827052]">RADISSON</div>
+          <div className="eyebrow mt-2">CARREGANDO GESTÃO DE EVENTOS</div>
+          <div className="mt-6 h-1 w-40 mx-auto bg-[#eeece4] rounded-full overflow-hidden">
+            <div className="h-full w-1/2 bg-[#9b835b] animate-pulse rounded-full" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (session?.required && !session.authenticated) {
+    return (
+      <>
+        <PinGate onLogin={login} />
+        <Toasts items={toasts} />
+      </>
+    );
+  }
+
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <Toasts items={toasts} />
+    </AppContext.Provider>
+  );
+}

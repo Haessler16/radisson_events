@@ -1,0 +1,527 @@
+import * as XLSX from 'xlsx';
+import type { ImportRowPayload } from '../domain/types';
+
+export type ImportSeverity = 'ok' | 'review' | 'duplicate' | 'error';
+
+export type ImportIssue = {
+  level: 'info' | 'warning' | 'error';
+  message: string;
+};
+
+export type ImportPreviewRow = ImportRowPayload & {
+  key: string;
+  selected: boolean;
+  severity: ImportSeverity;
+  issues: ImportIssue[];
+  duplicateReason: string | null;
+  rawTotal: string;
+  rawPaid: string;
+  rawDue: string;
+};
+
+export type ImportPreview = {
+  fileName: string;
+  sheetName: string;
+  eventName: string;
+  rows: ImportPreviewRow[];
+  skippedRows: number;
+  headerRow: number | null;
+  headerCells: string[];
+  mapping: Record<string, number>;
+  warnings: string[];
+};
+
+export type ExistingImportIndex = {
+  bookingCodes: Set<string>;
+  nameEventTotals: Set<string>;
+  employeeNames: Set<string>;
+};
+
+export type MoneyCell = {
+  cents: number | null;
+  raw: string;
+  empty: boolean;
+  hasText: boolean;
+};
+
+const HEADER_LABELS = {
+  name: /(nome|hospede|cliente|responsavel da reserva)/,
+  courtesy: /crianc/,
+  child: /crianc/,
+  adults: /adulto/,
+  stay: /hospedagem/,
+  total: /total/,
+  paid: /(valor\s*pago|pago|pagamento)/,
+  due: /(a\s*cobrar|cobrar|saldo|pendente)/,
+  booking: /(observa|reserva|protocolo)/,
+  contact: /(contato|telefone|whatsapp|celular)/,
+  employee: /(feita\s*por|funcionario|vendedor|corretor)/,
+};
+
+export function normalizeText(value: unknown): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+}
+
+function nonEmptyCount(row: unknown[]): number {
+  return row.filter((cell) => cellText(cell) !== '').length;
+}
+
+export function detectEventName(fileName: string): 'Natal' | 'Réveillon' {
+  return /(reveillon|réveillon|ano novo)/i.test(fileName) ? 'Réveillon' : 'Natal';
+}
+
+export function parseMoneyCell(value: unknown): MoneyCell {
+  const raw = cellText(value);
+  if (!raw) return { cents: null, raw, empty: true, hasText: false };
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return { cents: Math.round(value * 100), raw, empty: false, hasText: false };
+  }
+
+  const cleaned = raw
+    .replace(/\s/g, '')
+    .replace(/R\$/gi, '')
+    .replace(/[^\d,.\-()]/g, '');
+  if (!cleaned || /[a-zA-Z]/.test(raw.replace(/R\$/gi, ''))) {
+    return { cents: null, raw, empty: false, hasText: true };
+  }
+
+  let normalized = cleaned.replace(/[()]/g, '');
+  const negative = cleaned.includes('(') || cleaned.startsWith('-');
+  normalized = normalized.replace(/-/g, '');
+
+  if (normalized.includes(',')) {
+    normalized = normalized.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(normalized)) {
+    normalized = normalized.replace(/\./g, '');
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return { cents: null, raw, empty: false, hasText: true };
+  return {
+    cents: Math.round((negative ? -parsed : parsed) * 100),
+    raw,
+    empty: false,
+    hasText: false,
+  };
+}
+
+function findColumn(header: string[], label: RegExp, exclude?: RegExp): number {
+  return header.findIndex((cell) => {
+    const normalized = normalizeText(cell);
+    if (!normalized || !label.test(normalized)) return false;
+    if (exclude && exclude.test(normalized)) return false;
+    return true;
+  });
+}
+
+function buildMapping(header: string[]): Record<string, number> {
+  const mapping: Record<string, number> = {};
+  mapping.name = findColumn(header, HEADER_LABELS.name, /funcionario|responsavel financeiro/);
+
+  const courtesy = header.findIndex((cell) => {
+    const normalized = normalizeText(cell);
+    return /crianc/.test(normalized) && /(0|06|0 a 6|0 6|free|cortesia)/.test(normalized);
+  });
+  const child = header.findIndex((cell, index) => {
+    const normalized = normalizeText(cell);
+    return (
+      index !== courtesy &&
+      /crianc/.test(normalized) &&
+      /(7|12|meia|pagante|50)/.test(normalized)
+    );
+  });
+
+  mapping.courtesy = courtesy;
+  mapping.child = child;
+  mapping.adults = findColumn(header, HEADER_LABELS.adults);
+  mapping.stay = findColumn(header, HEADER_LABELS.stay);
+  mapping.total = findColumn(header, /total/, /confirmado|geral|adulto|crianc/);
+  mapping.paid = findColumn(header, /(pago|pagamento)/, /a pagar/);
+  mapping.due = findColumn(header, /(a cobrar|cobrar|saldo|pendente)/);
+  mapping.booking = findColumn(header, /(observa|reserva|protocolo)/, /feita/);
+  mapping.contact = findColumn(header, /(contato|telefone|whatsapp|celular)/);
+  mapping.employee = findColumn(header, /(feita por|funcionario|vendedor|corretor)/);
+  return mapping;
+}
+
+const FALLBACK_MAPPING: Record<string, number> = {
+  name: 2,
+  courtesy: 3,
+  child: 4,
+  adults: 5,
+  stay: 6,
+  total: 7,
+  paid: 8,
+  due: 9,
+  booking: 10,
+  contact: 11,
+  employee: 12,
+};
+
+function resolveColumn(
+  mapping: Record<string, number>,
+  key: string,
+  overrides: Record<string, number> = {},
+): number {
+  const override = overrides[key];
+  if (typeof override === 'number') return override;
+  const detected = mapping[key];
+  if (typeof detected === 'number' && detected >= 0) return detected;
+  return FALLBACK_MAPPING[key] ?? -1;
+}
+
+function normalizeName(value: string): string {
+  return normalizeText(value).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeBooking(value: string): string {
+  return (value.match(/\d{7,}/g) ?? []).join('');
+}
+
+function severityRank(severity: ImportSeverity): number {
+  return { ok: 0, review: 1, duplicate: 2, error: 3 }[severity];
+}
+
+function worstSeverity(current: ImportSeverity, next: ImportSeverity): ImportSeverity {
+  return severityRank(next) > severityRank(current) ? next : current;
+}
+
+export function parseImportSheet(
+  buffer: ArrayBuffer,
+  fileName: string,
+  existing: ExistingImportIndex,
+  options: {
+    defaultEmployeeName?: string;
+    eventName?: 'Natal' | 'Réveillon';
+    columnOverrides?: Record<string, number>;
+  } = {},
+): ImportPreview {
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new Error('A planilha não possui abas.');
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null });
+
+  const eventName = options.eventName ?? detectEventName(fileName);
+  let headerRow: number | null = null;
+  let mapping: Record<string, number> = {};
+
+  for (let index = 0; index < Math.min(rows.length, 25); index += 1) {
+    const candidate = rows[index].map((cell) => cellText(cell));
+    const detected = buildMapping(candidate);
+    if (detected.name >= 0 && detected.adults >= 0 && detected.total >= 0) {
+      headerRow = index;
+      mapping = detected;
+      break;
+    }
+  }
+
+  const startRow = headerRow === null ? 4 : headerRow + 1;
+  const columns = {
+    name: resolveColumn(mapping, 'name', options.columnOverrides),
+    courtesy: resolveColumn(mapping, 'courtesy', options.columnOverrides),
+    child: resolveColumn(mapping, 'child', options.columnOverrides),
+    adults: resolveColumn(mapping, 'adults', options.columnOverrides),
+    stay: resolveColumn(mapping, 'stay', options.columnOverrides),
+    total: resolveColumn(mapping, 'total', options.columnOverrides),
+    paid: resolveColumn(mapping, 'paid', options.columnOverrides),
+    due: resolveColumn(mapping, 'due', options.columnOverrides),
+    booking: resolveColumn(mapping, 'booking', options.columnOverrides),
+    contact: resolveColumn(mapping, 'contact', options.columnOverrides),
+    employee: resolveColumn(mapping, 'employee', options.columnOverrides),
+  };
+
+  const previewRows: ImportPreviewRow[] = [];
+  const warnings: string[] = [];
+  let skippedRows = 0;
+  let waitlistMode = false;
+  const seenBookings = new Set<string>();
+  const seenNames = new Set<string>();
+  const employeeNames = new Set(
+    [...existing.employeeNames].map((name) => normalizeName(name)),
+  );
+
+  if (headerRow === null) {
+    warnings.push(
+      'Cabeçalho não reconhecido. Foi usado o mapeamento padrão documentado (colunas C a M). Confira a pré-visualização.',
+    );
+  }
+
+  for (let index = startRow; index < rows.length; index += 1) {
+    const row = rows[index];
+    const rowNumber = index + 1;
+    const name = cellText(row[columns.name]);
+    const occupancy = nonEmptyCount(row);
+    const normalizedName = normalizeText(name);
+
+    if (!name || occupancy === 0) {
+      skippedRows += 1;
+      continue;
+    }
+    if (/^(total|totais|total confirmado|subtotal)\b/.test(normalizedName)) {
+      waitlistMode = false;
+      skippedRows += 1;
+      continue;
+    }
+    if (/^lista de espera\b/.test(normalizedName) && occupancy <= 2) {
+      waitlistMode = true;
+      skippedRows += 1;
+      continue;
+    }
+    if (/^(natal|reveillon|réveillon|reservas|relatorio|relatório)\b/.test(normalizedName) && occupancy <= 2) {
+      skippedRows += 1;
+      continue;
+    }
+    if (/^(nome|hospede|hóspede)\b/.test(normalizedName) && occupancy > 4) {
+      skippedRows += 1;
+      continue;
+    }
+
+    const totalCell = parseMoneyCell(row[columns.total]);
+    const paidCell = columns.paid >= 0 ? parseMoneyCell(row[columns.paid]) : parseMoneyCell(null);
+    const dueCell = columns.due >= 0 ? parseMoneyCell(row[columns.due]) : parseMoneyCell(null);
+    const adults = Math.max(0, Math.trunc(Number(row[columns.adults]) || 0));
+    const children = Math.max(0, Math.trunc(Number(row[columns.child]) || 0));
+    const courtesy = Math.max(0, Math.trunc(Number(row[columns.courtesy]) || 0));
+    const stay = /^(sim|s|yes|true|1|x)$/i.test(cellText(row[columns.stay]));
+    const bookingRaw = cellText(row[columns.booking]);
+    const bookingCode = normalizeBooking(bookingRaw);
+    const phone = cellText(row[columns.contact]);
+    const employeeName = cellText(row[columns.employee]) || options.defaultEmployeeName || '';
+    const notes = bookingRaw;
+    const issues: ImportIssue[] = [];
+    const flags: string[] = [];
+    let severity: ImportSeverity = 'ok';
+    let duplicateReason: string | null = null;
+
+    if (totalCell.hasText) {
+      issues.push({
+        level: 'error',
+        message: `Valor total não numérico: "${totalCell.raw}". Corrija na planilha ou importe com valor revisado.`,
+      });
+      flags.push('total_texto');
+      severity = worstSeverity(severity, 'error');
+    } else if (totalCell.cents === null) {
+      issues.push({
+        level: 'error',
+        message: 'Valor total em branco. Não é seguro assumir zero sem conferência.',
+      });
+      flags.push('total_vazio');
+      severity = worstSeverity(severity, 'error');
+    }
+
+    if (paidCell.hasText) {
+      issues.push({
+        level: 'warning',
+        message: `Pagamento em texto: "${paidCell.raw}". O valor pago ficará em revisão (sem lançamento automático).`,
+      });
+      flags.push('pagamento_texto');
+      severity = worstSeverity(severity, 'review');
+    } else if (paidCell.cents === null) {
+      issues.push({
+        level: 'warning',
+        message: 'Valor pago em branco. Não foi assumido pagamento zero; o registro ficará sinalizado para revisão.',
+      });
+      flags.push('pagamento_vazio');
+      severity = worstSeverity(severity, 'review');
+    } else if (paidCell.cents < 0) {
+      issues.push({ level: 'error', message: 'Valor pago negativo na planilha.' });
+      flags.push('pagamento_negativo');
+      severity = worstSeverity(severity, 'error');
+    }
+
+    if (totalCell.cents !== null && totalCell.cents < 0) {
+      issues.push({ level: 'error', message: 'Valor total negativo na planilha.' });
+      flags.push('total_negativo');
+      severity = worstSeverity(severity, 'error');
+    }
+
+    if (
+      totalCell.cents === 0 &&
+      adults + children > 0 &&
+      courtesy === 0
+    ) {
+      issues.push({
+        level: 'error',
+        message: 'Total zero com adultos/crianças pagantes. Revise o valor antes de importar.',
+      });
+      flags.push('total_zero_pagantes');
+      severity = worstSeverity(severity, 'error');
+    }
+
+    if (adults + children + courtesy === 0) {
+      issues.push({
+        level: 'error',
+        message: 'Nenhum convidado informado. Corrija a linha na planilha antes de importar.',
+      });
+      flags.push('sem_convidados');
+      severity = worstSeverity(severity, 'error');
+    }
+
+    if (
+      totalCell.cents !== null &&
+      paidCell.cents !== null &&
+      dueCell.cents !== null &&
+      Math.abs(totalCell.cents - paidCell.cents - dueCell.cents) > 1
+    ) {
+      issues.push({
+        level: 'warning',
+        message: `Saldo informado (${dueCell.raw}) difere de total menos pago. O saldo será recalculado; o valor original fica registrado.`,
+      });
+      flags.push('saldo_divergente');
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (totalCell.cents !== null && totalCell.cents < 0) {
+      flags.push('total_negativo');
+    }
+
+    if (waitlistMode) {
+      issues.push({
+        level: 'warning',
+        message: 'Linha importada como lista de espera (não entra no ranking por padrão).',
+      });
+      flags.push('lista_espera');
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (!employeeName) {
+      issues.push({
+        level: 'warning',
+        message: 'Funcionário em branco. Será usado o responsável padrão selecionado.',
+      });
+      flags.push('funcionario_vazio');
+      severity = worstSeverity(severity, 'review');
+    } else if (!employeeNames.has(normalizeName(employeeName))) {
+      issues.push({
+        level: 'info',
+        message: `Funcionário "${employeeName}" não existe no cadastro e será criado na importação.`,
+      });
+      flags.push('funcionario_novo');
+    }
+
+    if (bookingCode) {
+      const key = `${eventName}|${bookingCode}`;
+      if (seenBookings.has(key) || existing.bookingCodes.has(key)) {
+        duplicateReason = `Número de reserva ${bookingCode} já existe${
+          existing.bookingCodes.has(key) ? ' no sistema' : ' em outra linha do arquivo'
+        }.`;
+      }
+      seenBookings.add(key);
+    }
+    const nameKey = `${eventName}|${normalizeName(name)}|${totalCell.cents ?? 0}`;
+    if (!duplicateReason && (seenNames.has(nameKey) || existing.nameEventTotals.has(nameKey))) {
+      duplicateReason = `Mesmo nome, evento e valor já existe${
+        existing.nameEventTotals.has(nameKey) ? ' no sistema' : ' em outra linha do arquivo'
+      }.`;
+    }
+    seenNames.add(nameKey);
+    if (duplicateReason) {
+      issues.push({ level: 'warning', message: duplicateReason });
+      flags.push('duplicado');
+      severity = worstSeverity(severity, 'duplicate');
+    }
+
+    if (
+      totalCell.cents !== null &&
+      totalCell.cents > 0 &&
+      adults + children > 0 &&
+      !waitlistMode
+    ) {
+      const expectedAdult = eventName === 'Réveillon' ? 108900 : 89650;
+      const expectedChild =
+        eventName === 'Réveillon' ? 54450 : 44825;
+      const expected = adults * expectedAdult + children * expectedChild;
+      if (expected !== totalCell.cents) {
+        issues.push({
+          level: 'info',
+          message: `Valor histórico difere da tabela atual (${(expected / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). O valor original será preservado.`,
+        });
+        flags.push('valor_historico');
+      }
+    }
+
+    const hasBlockingError = severity === 'error';
+    previewRows.push({
+      key: `${fileName}-${rowNumber}`,
+      rowNumber,
+      sheetName,
+      guestName: name,
+      phone,
+      bookingCode,
+      employeeName,
+      stay,
+      adults,
+      children,
+      courtesy,
+      totalCents: totalCell.cents ?? 0,
+      paidCents: paidCell.cents,
+      legacyDueCents: dueCell.cents,
+      notes,
+      waitlist: waitlistMode,
+      flags,
+      issues,
+      severity,
+      selected: !hasBlockingError && severity !== 'duplicate',
+      duplicateReason,
+      rawTotal: totalCell.raw,
+      rawPaid: paidCell.raw,
+      rawDue: dueCell.raw,
+    });
+  }
+
+  return {
+    fileName,
+    sheetName,
+    eventName,
+    rows: previewRows,
+    skippedRows,
+    headerRow,
+    headerCells:
+      headerRow === null
+        ? []
+        : rows[headerRow].map((cell) => cellText(cell)),
+    mapping: columns,
+    warnings,
+  };
+}
+
+export function buildExistingImportIndex(
+  reservations: { bookingCode: string; guestName: string; eventName: string; totalCents: number }[],
+  employees: { name: string }[],
+): ExistingImportIndex {
+  const index: ExistingImportIndex = {
+    bookingCodes: new Set(),
+    nameEventTotals: new Set(),
+    employeeNames: new Set(employees.map((employee) => employee.name)),
+  };
+  for (const reservation of reservations) {
+    const booking = normalizeBooking(reservation.bookingCode);
+    if (booking) index.bookingCodes.add(`${reservation.eventName}|${booking}`);
+    index.nameEventTotals.add(
+      `${reservation.eventName}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
+    );
+  }
+  return index;
+}
+
+export function previewSummary(rows: ImportPreviewRow[]) {
+  return {
+    total: rows.length,
+    selected: rows.filter((row) => row.selected).length,
+    ready: rows.filter((row) => row.severity === 'ok').length,
+    review: rows.filter((row) => row.severity === 'review').length,
+    duplicate: rows.filter((row) => row.severity === 'duplicate').length,
+    error: rows.filter((row) => row.severity === 'error').length,
+  };
+}

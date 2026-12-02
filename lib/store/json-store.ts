@@ -1,0 +1,651 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type {
+  Actor,
+  ImportCommitInput,
+  ImportCommitResult,
+  InfoBlockRecord,
+  PaymentRecord,
+  ReservationRecord,
+} from '../domain/types';
+import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
+import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
+import { totalForCounts } from '../domain/pricing.ts';
+import type {
+  CreatePaymentInput,
+  CreateReservationInput,
+  DataStore,
+  InfoBlockInput,
+  ReservationStateInput,
+  UpdateReservationInput,
+} from './types';
+
+function dataFilePath(): string {
+  return process.env.DATA_FILE
+    ? path.resolve(process.env.DATA_FILE)
+    : path.join(process.cwd(), '.data', 'radisson.json');
+}
+
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function withLock<T>(operation: () => Promise<T>): Promise<T> {
+  const result = writeQueue.then(operation, operation);
+  writeQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+async function writeData(data: StoreData): Promise<void> {
+  const file = dataFilePath();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify(data, null, 2), 'utf8');
+  await fs.rename(temporary, file);
+}
+
+async function readData(): Promise<StoreData> {
+  const file = dataFilePath();
+  try {
+    const raw = await fs.readFile(file, 'utf8');
+    const parsed = JSON.parse(raw) as StoreData;
+    if (!parsed.version || !Array.isArray(parsed.reservations)) {
+      throw new Error('Formato de dados inválido.');
+    }
+    if (parsed.version !== STORE_SCHEMA_VERSION) {
+      parsed.version = STORE_SCHEMA_VERSION;
+    }
+    return parsed;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'EISDIR') {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.includes('ENOENT')) {
+        // Arquivo corrompido não deve ser sobrescrito silenciosamente.
+        if (code !== 'ENOENT') throw error;
+      }
+    }
+    const seeded = createSeedData();
+    await writeData(seeded);
+    return seeded;
+  }
+}
+
+function findEvent(data: StoreData, eventId: string) {
+  const event = data.events.find((item) => item.id === eventId);
+  if (!event) throw new AppError('Evento não encontrado.', 404);
+  return event;
+}
+
+function findEmployee(data: StoreData, employeeId: string) {
+  const employee = data.employees.find((item) => item.id === employeeId);
+  if (!employee) throw new AppError('Funcionário responsável não encontrado.', 404);
+  return employee;
+}
+
+function findReservation(data: StoreData, id: string) {
+  const index = data.reservations.findIndex((item) => item.id === id);
+  if (index < 0) throw new AppError('Reserva não encontrada.', 404);
+  return { reservation: data.reservations[index], index };
+}
+
+function normalizeEmployeeName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function validateCounts(adults: number, children: number, courtesy: number): void {
+  for (const value of [adults, children, courtesy]) {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new AppError('As quantidades de convidados devem ser números inteiros não negativos.', 422);
+    }
+  }
+}
+
+function validateOverride(status: string | null, reason: string | null): void {
+  if (status && (!reason || reason.trim().length < 5)) {
+    throw new AppError('Ajuste manual de status exige um motivo auditável.', 422);
+  }
+}
+
+function applyNewTotal(
+  reservation: ReservationRecord,
+  input: UpdateReservationInput,
+  adultPriceCents: number,
+  childPriceCents: number,
+): number {
+  if (reservation.isHistorical && !input.recalculateHistorical) {
+    if (input.eventId !== reservation.eventId) {
+      throw new AppError(
+        'Reserva histórica não pode mudar de evento sem recálculo explícito do valor original.',
+        422,
+      );
+    }
+    return reservation.totalCents;
+  }
+  return totalForCounts(input.adults, input.children, adultPriceCents, childPriceCents);
+}
+
+export class JsonStore implements DataStore {
+  readonly kind = 'json' as const;
+
+  async snapshot() {
+    const data = await readData();
+    return buildSnapshot(data);
+  }
+
+  async createReservation(input: CreateReservationInput, actor: Actor): Promise<ReservationRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      validateCounts(input.adults, input.children, input.courtesy);
+      const event = findEvent(data, input.eventId);
+      findEmployee(data, input.employeeId);
+      validateOverride(input.statusOverride, input.statusOverrideReason);
+      const now = new Date().toISOString();
+      const totalCents = totalForCounts(
+        input.adults,
+        input.children,
+        event.adultPriceCents,
+        event.childPriceCents,
+      );
+      const reservation: ReservationRecord = {
+        id: randomUUID(),
+        eventId: event.id,
+        employeeId: input.employeeId,
+        guestName: input.guestName.trim(),
+        phone: input.phone.trim(),
+        bookingCode: input.bookingCode.trim(),
+        stay: input.stay,
+        adults: input.adults,
+        children: input.children,
+        courtesy: input.courtesy,
+        notes: input.notes.trim(),
+        totalCents,
+        legacyDueCents: null,
+        isHistorical: false,
+        source: 'manual',
+        sourceFile: null,
+        sourceSheet: null,
+        sourceRow: null,
+        statusOverride: input.statusOverride,
+        statusOverrideReason: input.statusOverrideReason?.trim() || null,
+        waitlist: false,
+        canceledAt: null,
+        canceledReason: null,
+        dataQualityFlags: [],
+        createdByEmployeeId: actor.employeeId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      data.reservations.push(reservation);
+
+      if (input.initialPaymentCents > 0) {
+        data.payments.push({
+          id: randomUUID(),
+          reservationId: reservation.id,
+          amountCents: input.initialPaymentCents,
+          method: input.paymentMethod,
+          paidAt: input.paidAt,
+          note: 'Pagamento inicial no cadastro.',
+          origin: 'manual',
+          createdByEmployeeId: actor.employeeId,
+          createdAt: now,
+        });
+      }
+
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'reservation',
+          entityId: reservation.id,
+          action: 'reserva_criada',
+          actor,
+          beforeState: null,
+          afterState: reservation,
+          metadata: { valorTotalCentavos: totalCents },
+        }),
+      );
+      await writeData(data);
+      return reservation;
+    });
+  }
+
+  async updateReservation(
+    id: string,
+    input: UpdateReservationInput,
+    actor: Actor,
+  ): Promise<ReservationRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const { reservation, index } = findReservation(data, id);
+      validateCounts(input.adults, input.children, input.courtesy);
+      const event = findEvent(data, input.eventId);
+      findEmployee(data, input.employeeId);
+      validateOverride(input.statusOverride, input.statusOverrideReason);
+      const before = { ...reservation };
+      const totalCents = applyNewTotal(
+        reservation,
+        input,
+        event.adultPriceCents,
+        event.childPriceCents,
+      );
+      const updated: ReservationRecord = {
+        ...reservation,
+        eventId: input.eventId,
+        employeeId: input.employeeId,
+        guestName: input.guestName.trim(),
+        phone: input.phone.trim(),
+        bookingCode: input.bookingCode.trim(),
+        stay: input.stay,
+        adults: input.adults,
+        children: input.children,
+        courtesy: input.courtesy,
+        notes: input.notes.trim(),
+        totalCents,
+        statusOverride: input.statusOverride,
+        statusOverrideReason: input.statusOverrideReason?.trim() || null,
+        updatedAt: new Date().toISOString(),
+      };
+      data.reservations[index] = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'reservation',
+          entityId: id,
+          action: 'reserva_atualizada',
+          actor,
+          beforeState: before,
+          afterState: updated,
+          metadata: {
+            valorAnteriorCentavos: before.totalCents,
+            valorNovoCentavos: totalCents,
+            recalculoHistorico: Boolean(input.recalculateHistorical),
+          },
+        }),
+      );
+      await writeData(data);
+      return updated;
+    });
+  }
+
+  async setReservationState(
+    id: string,
+    input: ReservationStateInput,
+    actor: Actor,
+  ): Promise<ReservationRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const { reservation, index } = findReservation(data, id);
+      const reason = requireReason(input.reason, 'alterar o estado da reserva');
+      validateOverride(input.statusOverride ?? null, input.statusOverrideReason ?? reason);
+      const before = { ...reservation };
+      const updated: ReservationRecord = {
+        ...reservation,
+        waitlist:
+          typeof input.waitlist === 'boolean' ? input.waitlist : reservation.waitlist,
+        canceledAt:
+          typeof input.canceled === 'boolean'
+            ? input.canceled
+              ? new Date().toISOString()
+              : null
+            : reservation.canceledAt,
+        canceledReason:
+          typeof input.canceled === 'boolean'
+            ? input.canceled
+              ? reason
+              : null
+            : reservation.canceledReason,
+        statusOverride:
+          input.statusOverride === undefined
+            ? reservation.statusOverride
+            : input.statusOverride,
+        statusOverrideReason:
+          input.statusOverride === undefined
+            ? reservation.statusOverrideReason
+            : input.statusOverride
+              ? requireReason(input.statusOverrideReason ?? reason, 'ajustar o status')
+              : null,
+        updatedAt: new Date().toISOString(),
+      };
+      data.reservations[index] = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'reservation',
+          entityId: id,
+          action: input.canceled
+            ? 'reserva_cancelada'
+            : input.waitlist === false
+              ? 'reserva_reativada'
+              : 'estado_alterado',
+          actor,
+          beforeState: before,
+          afterState: updated,
+          metadata: { motivo: reason },
+        }),
+      );
+      await writeData(data);
+      return updated;
+    });
+  }
+
+  async addPayment(
+    reservationId: string,
+    input: CreatePaymentInput,
+    actor: Actor,
+  ): Promise<PaymentRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const { reservation, index } = findReservation(data, reservationId);
+      if (reservation.canceledAt) {
+        throw new AppError('Não é possível lançar pagamento em reserva cancelada.', 422);
+      }
+      if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+        throw new AppError('O valor do pagamento deve ser maior que zero.', 422);
+      }
+      const now = new Date().toISOString();
+      const payment: PaymentRecord = {
+        id: randomUUID(),
+        reservationId,
+        amountCents: input.amountCents,
+        method: input.method,
+        paidAt: input.paidAt || todayIsoDate(),
+        note: input.note.trim(),
+        origin: 'manual',
+        createdByEmployeeId: actor.employeeId,
+        createdAt: now,
+      };
+      data.payments.push(payment);
+      data.reservations[index] = { ...reservation, updatedAt: now };
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'payment',
+          entityId: payment.id,
+          action: 'pagamento_lancado',
+          actor,
+          beforeState: null,
+          afterState: payment,
+          metadata: { reservaId: reservationId, valorCentavos: payment.amountCents },
+        }),
+      );
+      await writeData(data);
+      return payment;
+    });
+  }
+
+  async deletePayment(
+    reservationId: string,
+    paymentId: string,
+    actor: Actor,
+  ): Promise<void> {
+    return withLock(async () => {
+      const data = await readData();
+      const index = data.payments.findIndex(
+        (payment) => payment.id === paymentId && payment.reservationId === reservationId,
+      );
+      if (index < 0) throw new AppError('Pagamento não encontrado.', 404);
+      const before = data.payments[index];
+      data.payments.splice(index, 1);
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'payment',
+          entityId: paymentId,
+          action: 'pagamento_excluido',
+          actor,
+          beforeState: before,
+          afterState: null,
+          metadata: { reservaId: reservationId },
+        }),
+      );
+      await writeData(data);
+    });
+  }
+
+  async createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }> {
+    return withLock(async () => {
+      const data = await readData();
+      const trimmed = name.trim();
+      if (data.employees.some((employee) => normalizeEmployeeName(employee.name) === normalizeEmployeeName(trimmed))) {
+        throw new AppError('Já existe um funcionário com esse nome.', 409);
+      }
+      const employee = {
+        id: randomUUID(),
+        name: trimmed,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      data.employees.push(employee);
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'employee',
+          entityId: employee.id,
+          action: 'funcionario_criado',
+          actor,
+          beforeState: null,
+          afterState: employee,
+        }),
+      );
+      await writeData(data);
+      return { id: employee.id, name: employee.name };
+    });
+  }
+
+  async updateEmployee(
+    id: string,
+    input: { name?: string; active?: boolean },
+    actor: Actor,
+  ): Promise<void> {
+    return withLock(async () => {
+      const data = await readData();
+      const index = data.employees.findIndex((employee) => employee.id === id);
+      if (index < 0) throw new AppError('Funcionário não encontrado.', 404);
+      const before = { ...data.employees[index] };
+      const updated = {
+        ...before,
+        name: input.name?.trim() || before.name,
+        active: typeof input.active === 'boolean' ? input.active : before.active,
+      };
+      if (
+        input.name &&
+        data.employees.some(
+          (employee, employeeIndex) =>
+            employeeIndex !== index &&
+            normalizeEmployeeName(employee.name) === normalizeEmployeeName(updated.name),
+        )
+      ) {
+        throw new AppError('Já existe um funcionário com esse nome.', 409);
+      }
+      data.employees[index] = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'employee',
+          entityId: id,
+          action: 'funcionario_atualizado',
+          actor,
+          beforeState: before,
+          afterState: updated,
+        }),
+      );
+      await writeData(data);
+    });
+  }
+
+  async saveInfoBlocks(blocks: InfoBlockInput[], actor: Actor): Promise<InfoBlockRecord[]> {
+    return withLock(async () => {
+      const data = await readData();
+      const before = data.infoBlocks;
+      const now = new Date().toISOString();
+      const updated: InfoBlockRecord[] = blocks.map((block, index) => ({
+        id: block.id || randomUUID(),
+        title: block.title.trim(),
+        subtitle: block.subtitle.trim(),
+        content: block.content,
+        position: block.position || index + 1,
+        updatedAt: now,
+      }));
+      data.infoBlocks = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'info_block',
+          entityId: 'todos',
+          action: 'informacoes_atualizadas',
+          actor,
+          beforeState: before,
+          afterState: updated,
+        }),
+      );
+      await writeData(data);
+      return updated;
+    });
+  }
+
+  async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
+    return withLock(async () => {
+      const data = await readData();
+      findEvent(data, input.eventId);
+      const defaultEmployee = findEmployee(data, input.defaultEmployeeId);
+      const employeeByName = new Map(
+        data.employees.map((employee) => [normalizeEmployeeName(employee.name), employee]),
+      );
+      const createdEmployees: string[] = [];
+      const duplicates: ImportCommitResult['duplicates'] = [];
+      const now = new Date().toISOString();
+      let imported = 0;
+
+      const existingBookings = new Set(
+        data.reservations
+          .map((reservation) => reservation.bookingCode.replace(/\D/g, ''))
+          .filter(Boolean),
+      );
+      const existingNames = new Set(
+        data.reservations.map(
+          (reservation) =>
+            `${reservation.eventId}|${reservation.guestName.toLowerCase().trim()}|${reservation.totalCents}`,
+        ),
+      );
+
+      for (const row of input.rows) {
+        validateCounts(row.adults, row.children, row.courtesy);
+        const bookingKey = row.bookingCode.replace(/\D/g, '');
+        const nameKey = `${input.eventId}|${row.guestName.toLowerCase().trim()}|${row.totalCents}`;
+        if (bookingKey && existingBookings.has(bookingKey)) {
+          duplicates.push({
+            rowNumber: row.rowNumber,
+            guestName: row.guestName,
+            reason: `Número de reserva ${bookingKey} já cadastrado.`,
+          });
+          continue;
+        }
+        if (existingNames.has(nameKey)) {
+          duplicates.push({
+            rowNumber: row.rowNumber,
+            guestName: row.guestName,
+            reason: 'Nome, evento e valor já cadastrados.',
+          });
+          continue;
+        }
+
+        let employee = employeeByName.get(normalizeEmployeeName(row.employeeName));
+        if (!employee) {
+          employee = {
+            id: randomUUID(),
+            name: row.employeeName.trim() || defaultEmployee.name,
+            active: true,
+            createdAt: now,
+          };
+          data.employees.push(employee);
+          employeeByName.set(normalizeEmployeeName(employee.name), employee);
+          createdEmployees.push(employee.name);
+        }
+
+        const reservationId = randomUUID();
+        const reservation: ReservationRecord = {
+          id: reservationId,
+          eventId: input.eventId,
+          employeeId: employee.id,
+          guestName: row.guestName.trim(),
+          phone: row.phone.trim(),
+          bookingCode: row.bookingCode.trim(),
+          stay: row.stay,
+          adults: row.adults,
+          children: row.children,
+          courtesy: row.courtesy,
+          notes: row.notes.trim(),
+          totalCents: row.totalCents,
+          legacyDueCents: row.legacyDueCents,
+          isHistorical: true,
+          source: 'import',
+          sourceFile: input.fileName,
+          sourceSheet: row.sheetName,
+          sourceRow: row.rowNumber,
+          statusOverride: null,
+          statusOverrideReason: null,
+          waitlist: row.waitlist,
+          canceledAt: null,
+          canceledReason: null,
+          dataQualityFlags: row.flags,
+          createdByEmployeeId: actor.employeeId,
+          createdAt: now,
+          updatedAt: now,
+        };
+        data.reservations.push(reservation);
+        if (row.paidCents !== null && row.paidCents > 0) {
+          data.payments.push({
+            id: randomUUID(),
+            reservationId,
+            amountCents: row.paidCents,
+            method: 'outro',
+            paidAt: todayIsoDate(),
+            note: 'Pagamento histórico importado da planilha.',
+            origin: 'imported',
+            createdByEmployeeId: actor.employeeId,
+            createdAt: now,
+          });
+        }
+        if (bookingKey) existingBookings.add(bookingKey);
+        existingNames.add(nameKey);
+        imported += 1;
+      }
+
+      const batchId = randomUUID();
+      data.importBatches.unshift({
+        id: batchId,
+        fileName: input.fileName,
+        eventId: input.eventId,
+        totalRows: input.rows.length + input.skippedRows,
+        importedRows: imported,
+        skippedRows: input.skippedRows + (input.rows.length - imported),
+        reviewRows: input.reviewRows,
+        errors: input.errors,
+        createdByEmployeeId: actor.employeeId,
+        createdAt: now,
+      });
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'import_batch',
+          entityId: batchId,
+          action: 'importacao_confirmada',
+          actor,
+          beforeState: null,
+          afterState: {
+            fileName: input.fileName,
+            imported,
+            skipped: input.rows.length - imported,
+            reviewRows: input.reviewRows,
+          },
+          metadata: { duplicados: duplicates.length, funcionariosCriados: createdEmployees },
+        }),
+      );
+      await writeData(data);
+      return {
+        batchId,
+        imported,
+        skipped: input.rows.length - imported,
+        createdEmployees,
+        duplicates,
+      };
+    });
+  }
+}

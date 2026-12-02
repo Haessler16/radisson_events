@@ -1,0 +1,190 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useState, type ReactNode } from 'react';
+import {
+  BookOpen,
+  CalendarDays,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  RefreshCw,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import { useApp } from './app-provider';
+
+const NAV = [
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/reservas', label: 'Reservas', icon: CalendarDays },
+  { href: '/importar', label: 'Importar planilha', icon: Upload },
+  { href: '/funcionarios', label: 'Funcionários', icon: Users },
+  { href: '/informacoes', label: 'Informações', icon: BookOpen },
+  { href: '/auditoria', label: 'Auditoria', icon: History },
+];
+
+function pageTitle(pathname: string): string {
+  const found = NAV.find((item) => pathname.startsWith(item.href));
+  return found?.label ?? 'Gestão de eventos';
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { data, session, actorEmployeeId, setActorEmployeeId, refresh, refreshing, logout } =
+    useApp();
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const nav = (
+    <>
+      <div className="mb-9 px-2">
+        <Link href="/dashboard" onClick={() => setMobileOpen(false)}>
+          <div className="text-[23px] tracking-[.22em] font-light text-[#827052]">RADISSON</div>
+          <div className="eyebrow mt-1">HOTEL CURITIBA · EVENTOS</div>
+        </Link>
+      </div>
+      <div className="eyebrow px-3 mb-3">MENU PRINCIPAL</div>
+      <nav className="space-y-1" aria-label="Menu principal">
+        {NAV.map((item) => {
+          const active = pathname.startsWith(item.href);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setMobileOpen(false)}
+              className={`nav-item ${active ? 'active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+            >
+              <Icon size={17} />
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mt-auto panel p-4 bg-[#f8f6f0] !shadow-none">
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              session?.store === 'supabase' ? 'bg-emerald-500' : 'bg-amber-500'
+            }`}
+          />
+          {session?.store === 'supabase' ? 'Supabase conectado' : 'Demonstração local'}
+        </div>
+        <p className="text-[11px] text-[#898476] mt-1.5 leading-relaxed">
+          {session?.store === 'supabase'
+            ? 'Dados compartilhados entre os computadores, com sincronização automática.'
+            : 'Dados salvos localmente no servidor. Configure o Supabase para uso compartilhado em produção.'}
+        </p>
+        <div className="flex gap-1 mt-3" aria-hidden>
+          <span className="h-1.5 flex-1 rounded-full bg-[#9b835b]" />
+          <span className="h-1.5 flex-1 rounded-full bg-[#b8b9a7]" />
+        </div>
+      </div>
+    </>
+  );
+
+  return (
+    <main className="app-shell flex">
+      <aside className="hidden lg:flex w-[238px] shrink-0 bg-white border-r border-[#ebe8df] p-5 flex-col min-h-screen sticky top-0 h-screen">
+        {nav}
+      </aside>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button
+            className="absolute inset-0 bg-black/30"
+            aria-label="Fechar menu"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative w-[270px] h-full bg-white p-5 flex flex-col shadow-2xl">
+            <button
+              className="btn-quiet !p-2 absolute right-4 top-4"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Fechar menu"
+            >
+              <X size={16} />
+            </button>
+            {nav}
+          </aside>
+        </div>
+      )}
+
+      <section className="flex-1 min-w-0">
+        <header className="min-h-[72px] bg-white/90 border-b border-[#ebe8df] flex flex-wrap items-center justify-between gap-3 px-4 md:px-9 py-3 sticky top-0 z-20 backdrop-blur">
+          <div className="flex items-center gap-3">
+            <button
+              className="btn-quiet !p-2 lg:hidden"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Abrir menu"
+            >
+              <Menu size={18} />
+            </button>
+            <div>
+              <div className="eyebrow">RADISSON HOTEL CURITIBA</div>
+              <div className="text-sm font-semibold mt-1">
+                Gestão de eventos{' '}
+                <span className="text-[#aaa394] font-normal">/ {pageTitle(pathname)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 md:gap-3">
+            {session?.demoMode && (
+              <span className="hidden md:inline-flex pill bg-amber-50 text-amber-800 border border-amber-200">
+                Modo demonstração
+              </span>
+            )}
+            <div className="hidden sm:flex items-center gap-2">
+              <label htmlFor="actor" className="text-[10px] text-[#999386] uppercase tracking-wider">
+                Atuando como
+              </label>
+              <select
+                id="actor"
+                className="field !w-auto !py-2 !px-3 text-xs max-w-[150px]"
+                value={actorEmployeeId}
+                onChange={(event) => setActorEmployeeId(event.target.value)}
+              >
+                {(data?.employees ?? [])
+                  .filter((employee) => employee.active)
+                  .map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <button
+              className="btn-quiet !p-2.5"
+              onClick={() => void refresh()}
+              title="Atualizar dados"
+              aria-label="Atualizar dados"
+            >
+              <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <Link href="/importar" className="btn-quiet hidden sm:flex items-center gap-2">
+              <Upload size={14} /> Importar
+            </Link>
+            {session?.required && (
+              <button
+                className="btn-quiet !p-2.5"
+                onClick={() => void logout()}
+                title="Sair"
+                aria-label="Sair"
+              >
+                <LogOut size={15} />
+              </button>
+            )}
+            <div className="h-9 w-9 rounded-full bg-[#eeece4] flex items-center justify-center text-xs font-bold text-[#77694e]">
+              RC
+            </div>
+          </div>
+        </header>
+
+        <div className="p-4 md:p-9 max-w-[1500px] mx-auto">{children}</div>
+      </section>
+    </main>
+  );
+}
