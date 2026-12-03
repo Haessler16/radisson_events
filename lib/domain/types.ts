@@ -98,7 +98,11 @@ export type AuditLogRecord = {
   entityId: string;
   action: string;
   actorEmployeeId: string | null;
+  /** Identidade autenticada (auth.users.id) que executou a operação. */
+  actorUserId: string | null;
+  /** Funcionário selecionado para atribuição operacional (validado no servidor). */
   actorLabel: string;
+  requestId: string | null;
   beforeState: unknown;
   afterState: unknown;
   metadata: Record<string, unknown>;
@@ -115,6 +119,7 @@ export type ImportBatchRecord = {
   reviewRows: number;
   errors: unknown;
   createdByEmployeeId: string | null;
+  idempotencyKey?: string | null;
   createdAt: string;
 };
 
@@ -143,8 +148,12 @@ export type DataSnapshot = {
 };
 
 export type Actor = {
+  /** Identidade autenticada (nunca informada pelo cliente). */
+  userId?: string | null;
+  /** Funcionário operacional escolhido; validado no servidor. */
   employeeId: string | null;
   label: string;
+  requestId?: string;
 };
 
 export type ImportRowPayload = {
@@ -169,6 +178,8 @@ export type ImportRowPayload = {
 export type ImportCommitInput = {
   fileName: string;
   eventId: string;
+  /** Obrigatório na API; opcional em chamadas internas/testes. */
+  idempotencyKey?: string;
   rows: ImportRowPayload[];
   skippedRows: number;
   reviewRows: number;
@@ -181,4 +192,6 @@ export type ImportCommitResult = {
   skipped: number;
   createdEmployees: string[];
   duplicates: { rowNumber: number; guestName: string; reason: string }[];
+  /** true quando a mesma chave de idempotência já havia sido processada. */
+  replayed?: boolean;
 };

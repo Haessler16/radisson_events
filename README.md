@@ -36,7 +36,10 @@ deploy. Nunca versione arquivos com valores reais.
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Chave pública usada no login |
 | `SUPABASE_SERVICE_ROLE_KEY` | Chave de servidor, usada apenas em operações administrativas |
 | `AUTH_EMAIL_DOMAIN` | Domínio interno para login por usuário (opcional) |
-| `APP_ACCESS_PIN` / `APP_SESSION_SECRET` | Acesso legado por PIN (opcional) |
+| `APP_SESSION_SECRET` | **Obrigatório em produção**: assina o token CSRF. Gere com `openssl rand -base64 48` |
+| `APP_ALLOWED_ORIGINS` | **Obrigatório em produção**: origens oficiais exatas para operações mutáveis |
+| `NEXT_PUBLIC_APP_URL` | URL canônica do app (complementa a allowlist) |
+| `APP_ACCESS_PIN` | Acesso por PIN **somente em desenvolvimento**; ignorado em produção |
 
 A `SUPABASE_SERVICE_ROLE_KEY` ignora as políticas de acesso do banco. Ela deve existir somente no
 servidor, nunca com prefixo `NEXT_PUBLIC_` e nunca no navegador.
@@ -67,13 +70,42 @@ npm run build      # build de produção
 
 ## Segurança
 
-- Login com Supabase Auth e sessão em cookies.
-- RLS habilitado no banco; o cliente usa apenas a chave pública.
-- Validação de dados no servidor em todas as rotas de escrita.
-- Auditoria das principais operações.
-- Aplicação marcada como `noindex`, sem links públicos.
-- Chaves e credenciais ficam fora do repositório.
+Supabase Auth é o **único** mecanismo de login em produção. O PIN existe apenas em
+desenvolvimento e nunca acessa o banco com service role.
+
+- Sessão em cookies `HttpOnly`/`Secure`/`SameSite`; token CSRF vinculado à sessão.
+- Validação de `Origin` por allowlist exata + token CSRF em toda operação mutável.
+- Rate limiting distribuído (Postgres) no login e nas operações sensíveis.
+- RLS por operação e papéis (`admin`/`operator`); auditoria append-only com usuário
+autenticado (`actor_user_id`), funcionário operacional e `request_id`.
+- CSP com nonce, HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` e
+`Permissions-Policy`.
+- Importação com limites de arquivo/linhas/abas, sem avaliação de fórmulas, atômica e
+idempotente; exportação neutraliza CSV Formula Injection.
+- Validação Zod estrita e limites de corpo no servidor; erros não expõem detalhes internos.
+- Chaves e credenciais ficam fora do repositório (`NEXT_PUBLIC_*` para segredos bloqueia o boot).
+
+Detalhes e checklist: [`SECURITY_DEPLOYMENT_GUIDE.md`](SECURITY_DEPLOYMENT_GUIDE.md).
+Auditoria e riscos residuais: [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
+
+### Banco de dados e migrations
+
+Aplique `supabase/migrations/0001`, `0002` e `0003` na ordem. A `0003` cria papéis, a matriz
+de RLS, a auditoria append-only e o rate limiter; contas já existentes são promovidas a
+`admin` para preservar a operação.
 
 ## Documentação
 
 Detalhes do processo de importação: [`docs/RELATORIO_IMPORTACAO.md`](docs/RELATORIO_IMPORTACAO.md).
+
+### Variáveis de ambiente
+
+É a fonte de verdade quando `.env.example` não pôde ser editado: [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md).
+
+### Verificação da migration 0003 em staging
+
+Passo a passo para aplicar e confirmar a migration de segurança antes de produção: [`docs/STAGING_MIGRATION_0003.md`](docs/STAGING_MIGRATION_0003.md).
+
+Os scripts de verificação (somente-leitura e comportamental) ficam em:
+- [`supabase/verify/0003_security_verification.sql`](supabase/verify/0003_security_verification.sql) — consulta única; roda no SQL Editor ou via psql, sem alterar nada.
+- [`supabase/verify/0003_security_behavioral.sql`](supabase/verify/0003_security_behavioral.sql) — teste transactivo com ROLLBACK; roda via psql em staging.

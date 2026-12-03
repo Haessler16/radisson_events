@@ -7,11 +7,11 @@ import type {
   InfoBlockRecord,
   PaymentRecord,
   ReservationRecord,
-} from '../domain/types';
-import { buildSnapshot, type StoreData } from '../store/seed';
-import { AppError, makeAudit, requireReason, todayIsoDate } from '../store/audit';
-import { totalForCounts } from '../domain/pricing';
-import { normalizeEmployeeKey } from '../domain/employees';
+} from '../domain/types.ts';
+import { buildSnapshot, type StoreData } from '../store/seed.ts';
+import { AppError, makeAudit, requireReason, todayIsoDate } from '../store/audit.ts';
+import { totalForCounts } from '../domain/pricing.ts';
+import { normalizeEmployeeKey } from '../domain/employees.ts';
 import type {
   CreatePaymentInput,
   CreateReservationInput,
@@ -19,8 +19,8 @@ import type {
   InfoBlockInput,
   ReservationStateInput,
   UpdateReservationInput,
-} from '../store/types';
-import { SupabaseRest, eq, type SupabaseConfig } from './rest';
+} from '../store/types.ts';
+import { SupabaseRest, eq, type SupabaseConfig } from './rest.ts';
 import {
   auditToRow,
   employeeToRow,
@@ -34,7 +34,7 @@ import {
   toInfoBlock,
   toPayment,
   toReservation,
-} from './mappers';
+} from './mappers.ts';
 
 function normalizeName(name: string): string {
   return name
@@ -132,11 +132,43 @@ export class SupabaseStore implements DataStore {
     await this.rest.insert('audit_logs', auditToRow(log));
   }
 
+  /**
+   * Resolve a atribuição operacional no servidor: o funcionário precisa existir
+   * e estar ativo. O label vem do banco, nunca do header enviado pelo cliente.
+   */
+  private async actorContext(actor: Actor): Promise<Actor> {
+    if (!actor.employeeId) {
+      return { ...actor, employeeId: null, label: 'Operação compartilhada' };
+    }
+    const rows = await this.rest.select<Record<string, unknown>>(
+      'employees',
+      `select=*&id=${eq(actor.employeeId)}`,
+    );
+    const employee = rows[0] ? toEmployee(rows[0]) : null;
+    if (!employee) {
+      throw new AppError('Funcionário responsável não encontrado.', 422);
+    }
+    if (!employee.active) {
+      throw new AppError(
+        'O funcionário selecionado está inativo. Selecione um funcionário ativo.',
+        422,
+      );
+    }
+    return { ...actor, employeeId: employee.id, label: employee.name };
+  }
+
   async createReservation(input: CreateReservationInput, actor: Actor): Promise<ReservationRecord> {
     validateCounts(input.adults, input.children, input.courtesy);
     validateOverride(input.statusOverride, input.statusOverrideReason);
     const event = await this.event(input.eventId);
-    await this.employee(input.employeeId);
+    const owner = await this.employee(input.employeeId);
+    if (!owner.active) {
+      throw new AppError(
+        'O funcionário responsável está inativo. Selecione um funcionário ativo.',
+        422,
+      );
+    }
+    const actorContext = await this.actorContext(actor);
     const now = new Date().toISOString();
     const totalCents = totalForCounts(
       input.adults,
@@ -169,7 +201,7 @@ export class SupabaseStore implements DataStore {
       canceledAt: null,
       canceledReason: null,
       dataQualityFlags: [],
-      createdByEmployeeId: actor.employeeId,
+      createdByEmployeeId: actorContext.employeeId,
       createdAt: now,
       updatedAt: now,
     };
@@ -184,7 +216,7 @@ export class SupabaseStore implements DataStore {
           paid_at: input.paidAt,
           note: 'Pagamento inicial no cadastro.',
           origin: 'manual',
-          created_by_employee_id: actor.employeeId,
+          created_by_employee_id: actorContext.employeeId,
           created_at: now,
         });
       }
@@ -193,7 +225,7 @@ export class SupabaseStore implements DataStore {
           entityType: 'reservation',
           entityId: reservation.id,
           action: 'reserva_criada',
-          actor,
+          actor: actorContext,
           beforeState: null,
           afterState: reservation,
           metadata: { valorTotalCentavos: totalCents },
@@ -218,7 +250,14 @@ export class SupabaseStore implements DataStore {
     validateOverride(input.statusOverride, input.statusOverrideReason);
     const before = await this.reservation(id);
     const event = await this.event(input.eventId);
-    await this.employee(input.employeeId);
+    const owner = await this.employee(input.employeeId);
+    if (!owner.active) {
+      throw new AppError(
+        'O funcionário responsável está inativo. Selecione um funcionário ativo.',
+        422,
+      );
+    }
+    const actorContext = await this.actorContext(actor);
 
     let totalCents = before.totalCents;
     if (!before.isHistorical || input.recalculateHistorical) {
@@ -258,7 +297,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'reservation',
         entityId: id,
         action: 'reserva_atualizada',
-        actor,
+        actor: actorContext,
         beforeState: before,
         afterState: updated,
         metadata: {
@@ -277,6 +316,7 @@ export class SupabaseStore implements DataStore {
     actor: Actor,
   ): Promise<ReservationRecord> {
     const before = await this.reservation(id);
+    const actorContext = await this.actorContext(actor);
     const reason = requireReason(input.reason, 'alterar o estado da reserva');
     const updated: ReservationRecord = {
       ...before,
@@ -313,7 +353,7 @@ export class SupabaseStore implements DataStore {
           : input.waitlist === false
             ? 'reserva_reativada'
             : 'estado_alterado',
-        actor,
+        actor: actorContext,
         beforeState: before,
         afterState: updated,
         metadata: { motivo: reason },
@@ -328,6 +368,7 @@ export class SupabaseStore implements DataStore {
     actor: Actor,
   ): Promise<PaymentRecord> {
     const reservation = await this.reservation(reservationId);
+    const actorContext = await this.actorContext(actor);
     if (reservation.canceledAt) {
       throw new AppError('Não é possível lançar pagamento em reserva cancelada.', 422);
     }
@@ -343,7 +384,7 @@ export class SupabaseStore implements DataStore {
       paidAt: input.paidAt || todayIsoDate(),
       note: input.note.trim(),
       origin: 'manual',
-      createdByEmployeeId: actor.employeeId,
+      createdByEmployeeId: actorContext.employeeId,
       createdAt: now,
     };
     await this.rest.insert('payments', paymentToRow(payment));
@@ -353,7 +394,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'payment',
         entityId: payment.id,
         action: 'pagamento_lancado',
-        actor,
+        actor: actorContext,
         beforeState: null,
         afterState: payment,
         metadata: { reservaId: reservationId, valorCentavos: payment.amountCents },
@@ -372,6 +413,7 @@ export class SupabaseStore implements DataStore {
       `select=*&id=${eq(paymentId)}&reservation_id=${eq(reservationId)}`,
     );
     if (!rows[0]) throw new AppError('Pagamento não encontrado.', 404);
+    const actorContext = await this.actorContext(actor);
     const before = toPayment(rows[0]);
     await this.rest.delete(
       'payments',
@@ -382,7 +424,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'payment',
         entityId: paymentId,
         action: 'pagamento_excluido',
-        actor,
+        actor: actorContext,
         beforeState: before,
         afterState: null,
         metadata: { reservaId: reservationId },
@@ -391,6 +433,7 @@ export class SupabaseStore implements DataStore {
   }
 
   async createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }> {
+    const actorContext = await this.actorContext(actor);
     const trimmed = name.trim();
     const rows = await this.rest.select<Record<string, unknown>>('employees', 'select=*');
     if (rows.map(toEmployee).some((employee) => normalizeName(employee.name) === normalizeName(trimmed))) {
@@ -408,7 +451,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'employee',
         entityId: employee.id,
         action: 'funcionario_criado',
-        actor,
+        actor: actorContext,
         beforeState: null,
         afterState: employee,
       }),
@@ -426,6 +469,7 @@ export class SupabaseStore implements DataStore {
       `select=*&id=${eq(id)}`,
     );
     if (!rows[0]) throw new AppError('Funcionário não encontrado.', 404);
+    const actorContext = await this.actorContext(actor);
     const before = toEmployee(rows[0]);
     const updated: EmployeeRecord = {
       ...before,
@@ -455,7 +499,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'employee',
         entityId: id,
         action: 'funcionario_atualizado',
-        actor,
+        actor: actorContext,
         beforeState: before,
         afterState: updated,
       }),
@@ -463,6 +507,7 @@ export class SupabaseStore implements DataStore {
   }
 
   async saveInfoBlocks(blocks: InfoBlockInput[], actor: Actor): Promise<InfoBlockRecord[]> {
+    const actorContext = await this.actorContext(actor);
     const existingRows = await this.rest.select<Record<string, unknown>>(
       'info_blocks',
       'select=*',
@@ -489,7 +534,7 @@ export class SupabaseStore implements DataStore {
         entityType: 'info_block',
         entityId: 'todos',
         action: 'informacoes_atualizadas',
-        actor,
+        actor: actorContext,
         beforeState: before,
         afterState: updated,
       }),
@@ -499,6 +544,7 @@ export class SupabaseStore implements DataStore {
 
   async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
     await this.event(input.eventId);
+    const actorContext = await this.actorContext(actor);
     const employeeRows = await this.rest.select<Record<string, unknown>>('employees', 'select=*');
     const employees = employeeRows.map(toEmployee);
     const rows = input.rows.map((row) => {
@@ -534,6 +580,7 @@ export class SupabaseStore implements DataStore {
         batch_id: string;
         imported: number;
         duplicates: { rowNumber: number; guestName: string; reason: string }[];
+        replayed?: boolean;
       }>('import_reservations_batch', {
         p_event_id: input.eventId,
         p_file_name: input.fileName,
@@ -541,8 +588,10 @@ export class SupabaseStore implements DataStore {
         p_skipped_rows: input.skippedRows,
         p_review_rows: input.reviewRows,
         p_errors: input.errors,
-        p_actor_employee_id: actor.employeeId,
-        p_actor_label: actor.label,
+        p_actor_employee_id: actorContext.employeeId,
+        p_actor_user_id: actorContext.userId ?? null,
+        p_idempotency_key: input.idempotencyKey,
+        p_request_id: actorContext.requestId ?? null,
       });
       return {
         batchId: result.batch_id,
@@ -550,6 +599,7 @@ export class SupabaseStore implements DataStore {
         skipped: input.rows.length - result.imported,
         createdEmployees: [],
         duplicates: result.duplicates ?? [],
+        replayed: result.replayed === true,
       };
     } catch (error) {
       const missingFunction =

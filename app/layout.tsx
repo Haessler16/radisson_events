@@ -1,6 +1,8 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { ThemePrintGuard } from '@/components/ui/theme-print-guard';
+import { DevToolsGuard } from '@/components/security/devtools-guard';
 
 export const metadata: Metadata = {
   title: 'Radisson | Gestão de Eventos',
@@ -15,19 +17,31 @@ export const viewport: Viewport = {
   themeColor: '#f7f6f2',
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+const THEME_BOOTSTRAP =
+  "try{if(localStorage.getItem('radisson-theme')==='dark'){document.documentElement.classList.add('dark')}}catch(e){}";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Nonce emitido pelo middleware e aplicado ao único script inline da aplicação.
+  // O conteúdo é uma constante: nunca interpola dados de usuário.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+
   return (
     <html lang="pt-BR" suppressHydrationWarning>
       <head>
+        {/*
+          React não serializa `nonce` para o cliente durante a hidratação (por
+          segurança), o que gera um aviso de mismatch benigno. O script já foi
+          executado a partir do HTML do servidor com o nonce válido.
+        */}
         <script
-          dangerouslySetInnerHTML={{
-            __html:
-              "try{if(localStorage.getItem('radisson-theme')==='dark'){document.documentElement.classList.add('dark')}}catch(e){}",
-          }}
+          nonce={nonce}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }}
         />
       </head>
       <body>
         <ThemePrintGuard />
+        <DevToolsGuard />
         {children}
       </body>
     </html>

@@ -6,7 +6,7 @@ import type {
   InfoBlockRecord,
   PaymentRecord,
   ReservationRecord,
-} from '../domain/types';
+} from '../domain/types.ts';
 
 type Row = Record<string, unknown>;
 
@@ -163,7 +163,9 @@ export function toAuditLog(row: Row): AuditLogRecord {
     entityId: str(row.entity_id),
     action: str(row.action),
     actorEmployeeId: nullableStr(row.actor_employee_id),
+    actorUserId: nullableStr(row.actor_user_id),
     actorLabel: str(row.actor_label),
+    requestId: nullableStr(row.request_id),
     beforeState: row.before_state ?? null,
     afterState: row.after_state ?? null,
     metadata: (row.metadata as Record<string, unknown>) ?? {},
@@ -178,7 +180,9 @@ export function auditToRow(log: AuditLogRecord): Row {
     entity_id: log.entityId,
     action: log.action,
     actor_employee_id: log.actorEmployeeId,
+    actor_user_id: log.actorUserId,
     actor_label: log.actorLabel,
+    request_id: log.requestId,
     before_state: log.beforeState,
     after_state: log.afterState,
     metadata: log.metadata,
@@ -197,6 +201,7 @@ export function toImportBatch(row: Row): ImportBatchRecord {
     reviewRows: num(row.review_rows),
     errors: row.errors ?? [],
     createdByEmployeeId: nullableStr(row.created_by_employee_id),
+    idempotencyKey: nullableStr(row.idempotency_key),
     createdAt: str(row.created_at),
   };
 }
@@ -212,6 +217,7 @@ export function importBatchToRow(batch: ImportBatchRecord): Row {
     review_rows: batch.reviewRows,
     errors: batch.errors,
     created_by_employee_id: batch.createdByEmployeeId,
+    idempotency_key: batch.idempotencyKey,
     created_at: batch.createdAt,
   };
 }

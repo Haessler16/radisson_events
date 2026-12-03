@@ -1,6 +1,11 @@
 import * as XLSX from 'xlsx';
-import type { ImportRowPayload } from '../domain/types';
+import type { ImportRowPayload } from '../domain/types.ts';
 import { findEmployeeByImportName } from '../domain/employees.ts';
+
+/** Limites de segurança aplicados antes/durante o parsing da planilha. */
+export const MAX_IMPORT_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_IMPORT_ROWS = 5000;
+export const MAX_IMPORT_SHEETS = 3;
 
 export type ImportSeverity = 'ok' | 'review' | 'duplicate' | 'error';
 
@@ -206,11 +211,41 @@ export function parseImportSheet(
     columnOverrides?: Record<string, number>;
   } = {},
 ): ImportPreview {
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+  if (buffer.byteLength === 0) throw new Error('O arquivo está vazio.');
+  if (buffer.byteLength > MAX_IMPORT_FILE_BYTES) {
+    throw new Error('O arquivo excede o tamanho máximo permitido (8 MB).');
+  }
+
+  // `cellFormula: false` mantém apenas os valores em cache: fórmulas nunca são
+  // avaliadas pela aplicação. `sheetRows` limita o trabalho de parsing antes
+  // mesmo de materializar a planilha.
+  const workbook = XLSX.read(buffer, {
+    type: 'array',
+    cellDates: false,
+    cellFormula: false,
+    cellHTML: false,
+    cellNF: false,
+    bookVBA: false,
+    sheetRows: MAX_IMPORT_ROWS + 1,
+  });
+
+  if (workbook.SheetNames.length > MAX_IMPORT_SHEETS) {
+    throw new Error(`A planilha possui abas demais (máximo ${MAX_IMPORT_SHEETS}).`);
+  }
+
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new Error('A planilha não possui abas.');
   const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null });
+  if (!sheet) throw new Error('Não foi possível ler a primeira aba da planilha.');
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: null,
+    blankrows: false,
+  });
+
+  if (rows.length > MAX_IMPORT_ROWS) {
+    throw new Error(`A planilha excede o limite de ${MAX_IMPORT_ROWS} linhas.`);
+  }
 
   const eventName = options.eventName ?? detectEventName(fileName);
   let headerRow: number | null = null;

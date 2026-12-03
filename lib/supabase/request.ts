@@ -1,5 +1,5 @@
 import { createServerClient, parseCookieHeader } from "@supabase/ssr";
-import { getSupabaseEnv, supabaseConfigured } from "./env";
+import { getSupabaseEnv, supabaseConfigured } from "./env.ts";
 
 export type RequestSession = {
   accessToken: string;

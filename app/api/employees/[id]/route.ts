@@ -1,4 +1,4 @@
-import { actorFromRequest, handleRoute, json, readJson, requireAuth } from '@/lib/api';
+import { handleRoute, json, readJson } from '@/lib/api';
 import { getStore } from '@/lib/store';
 import { employeeUpdateSchema } from '@/lib/validation';
 
@@ -8,12 +8,18 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  return handleRoute(async () => {
-    await requireAuth(request);
-    const { id } = await context.params;
-    const payload = await readJson(request, employeeUpdateSchema);
-    const store = await getStore(request);
-    await store.updateEmployee(id, payload, actorFromRequest(request));
-    return json({ ok: true });
-  });
+  return handleRoute(
+    request,
+    { auth: 'required', rateLimit: { bucket: 'employees:update', limit: 30, windowSeconds: 60 } },
+    async ({ actor }) => {
+      const { id } = await context.params;
+      if (!/^[0-9a-f-]{36}$/i.test(id)) {
+        return json({ error: 'Identificador inválido.' }, { status: 400 });
+      }
+      const payload = await readJson(request, employeeUpdateSchema);
+      const store = await getStore(request);
+      await store.updateEmployee(id, payload, actor);
+      return json({ ok: true });
+    },
+  );
 }

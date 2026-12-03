@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { getSupabaseEnv } from "./env";
+import { getSupabaseEnv } from "./env.ts";
 
 export const createClient = (cookieStore: Awaited<ReturnType<typeof cookies>>) => {
   const { supabaseUrl, supabaseKey } = getSupabaseEnv();

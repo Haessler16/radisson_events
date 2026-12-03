@@ -1,14 +1,15 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSupabaseEnv } from "./env";
+import { getSupabaseEnv } from "./env.ts";
 
-export async function updateSession(request: NextRequest) {
+export async function updateSession(request: NextRequest, requestHeaders?: Headers) {
   const { supabaseUrl, supabaseKey } = getSupabaseEnv();
 
-  // Respuesta sin modificar; `setAll` la reemplaza cuando hay que refrescar cookies.
-  let supabaseResponse = NextResponse.next({
-    request,
-  });
+  // Preserva os headers de segurança (nonce/CSP) montados pelo middleware.
+  const passThrough = () =>
+    NextResponse.next({ request: { headers: requestHeaders ?? request.headers } });
+
+  let supabaseResponse = passThrough();
 
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
     cookies: {
@@ -16,18 +17,18 @@ export async function updateSession(request: NextRequest) {
         return request.cookies.getAll();
       },
       setAll(cookiesToSet, headers) {
-        // 1. Propaga las cookies al request para los Server Components.
+        // 1. Propaga as cookies ao request para os Server Components.
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
 
-        // 2. Recrea el response con el request actualizado.
-        supabaseResponse = NextResponse.next({ request });
+        // 2. Recria a resposta com o request atualizado.
+        supabaseResponse = passThrough();
 
-        // 3. Escribe las cookies en el navegador.
+        // 3. Escreve as cookies no navegador.
         cookiesToSet.forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options),
         );
 
-        // 4. Evita que un CDN/proxy cachee un response con Set-Cookie.
+        // 4. Evita cache de respostas com Set-Cookie.
         Object.entries(headers).forEach(([key, value]) =>
           supabaseResponse.headers.set(key, value),
         );
@@ -35,7 +36,7 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // Verifica/refresca el token. No uses getSession() en el servidor.
+  // Verifica/renova o token. `getSession()` não é usado no servidor.
   let user = null;
   try {
     const { data } = await supabase.auth.getClaims();

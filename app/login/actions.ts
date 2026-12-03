@@ -1,9 +1,17 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { isAllowedOrigin } from "@/lib/security/csrf";
+import { isProduction } from "@/lib/security/config";
+import { AppError } from "@/lib/security/errors";
+import { securityLog } from "@/lib/security/logging";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { hashKey } from "@/lib/security/request";
 import type { LoginState } from "./types";
+
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 /**
  * O Supabase Auth usa e-mail internamente. Para permitir login apenas com
@@ -19,6 +27,21 @@ function toEmail(username: string): string {
   return `${value}@${domain}`;
 }
 
+function clientIpFromHeaders(store: Awaited<ReturnType<typeof headers>>): string {
+  const forwarded = store.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return store.get("x-real-ip")?.trim() || "unknown";
+}
+
+/**
+ * Server Action de login.
+ * - Valida a origem contra a allowlist exata (não confia no Host).
+ * - Rate limit distribuído por IP e por conta, antes de chamar o Supabase.
+ * - Mensagens genéricas: não revela se a conta existe.
+ */
 export async function signIn(
   _previousState: LoginState,
   formData: FormData,
@@ -26,8 +49,46 @@ export async function signIn(
   const username = String(formData.get("username") ?? "").trim();
   const password = String(formData.get("password") ?? "");
 
+  const headerStore = await headers();
+  const origin = headerStore.get("origin");
+  if (isProduction() && (!origin || !isAllowedOrigin(origin))) {
+    securityLog("auth.origin_rejected", { action: "signIn" });
+    return { error: "Requisição não autorizada." };
+  }
+
   if (!username || !password) {
     return { error: "Informe usuário e senha." };
+  }
+  if (username.length > 120 || password.length > 200) {
+    return { error: "Usuário ou senha inválidos." };
+  }
+  if (CONTROL_CHARS.test(username) || CONTROL_CHARS.test(password)) {
+    return { error: "Usuário ou senha inválidos." };
+  }
+
+  const email = toEmail(username);
+  const ip = clientIpFromHeaders(headerStore);
+  const accountHash = await hashKey("login-account", email);
+
+  try {
+    await enforceRateLimit(
+      { bucket: "auth:login:ip", limit: 20, windowSeconds: 600, strict: true },
+      `ip:${ip}`,
+    );
+    await enforceRateLimit(
+      { bucket: "auth:login:account", limit: 10, windowSeconds: 600, strict: true },
+      `account:${accountHash}`,
+    );
+  } catch (error) {
+    if (error instanceof AppError) {
+      if (error.status === 429) {
+        return { error: "Muitas tentativas. Aguarde alguns minutos e tente novamente." };
+      }
+      if (error.status === 503) {
+        return { error: "Serviço de login temporariamente indisponível. Tente novamente." };
+      }
+    }
+    throw error;
   }
 
   const cookieStore = await cookies();
@@ -35,10 +96,7 @@ export async function signIn(
 
   let error: { code?: string } | null = null;
   try {
-    const result = await supabase.auth.signInWithPassword({
-      email: toEmail(username),
-      password,
-    });
+    const result = await supabase.auth.signInWithPassword({ email, password });
     error = result.error;
   } catch {
     return {
@@ -47,12 +105,37 @@ export async function signIn(
   }
 
   if (error) {
+    securityLog("auth.login_failed", { account: accountHash });
     if (error.code === "email_not_confirmed") {
       return {
         error: "Usuário ainda não confirmado. Confirme o e-mail no painel do Supabase.",
       };
     }
     return { error: "Usuário ou senha inválidos." };
+  }
+
+  securityLog("auth.login_succeeded", { account: accountHash });
+
+  // Trilha de auditoria (append-only): usuário autenticado que entrou.
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      await supabase.from("audit_logs").insert({
+        entity_type: "session",
+        entity_id: user.id,
+        action: "login",
+        actor_user_id: user.id,
+        actor_label: "Sessão Supabase",
+        before_state: null,
+        after_state: null,
+        metadata: {},
+      });
+    }
+  } catch {
+    // Falha ao auditar não impede o login, mas fica registrada no log do servidor.
+    securityLog("auth.audit_failed", { action: "login" });
   }
 
   redirect("/dashboard");

@@ -1,47 +1,47 @@
-import { supabaseConfigured } from '../supabase/env';
-import { getRequestSession } from '../supabase/request';
-import {
-  getServiceRoleConfig,
-  getSupabasePublishableKey,
-  getSupabaseUrl,
-} from '../supabase/rest';
-import { SupabaseStore } from '../supabase/store';
-import { AppError } from './audit';
-import { JsonStore } from './json-store';
-import type { DataStore } from './types';
+import { demoModeAllowed, isProduction } from '../security/config.ts';
+import { AppError } from '../security/errors.ts';
+import { supabaseConfigured } from '../supabase/env.ts';
+import { getRequestSession } from '../supabase/request.ts';
+import { getSupabasePublishableKey, getSupabaseUrl } from '../supabase/rest.ts';
+import { SupabaseStore } from '../supabase/store.ts';
+import { JsonStore } from './json-store.ts';
+import type { DataStore } from './types.ts';
 
 let jsonStore: JsonStore | null = null;
 
 export function storeKind(): 'json' | 'supabase' {
-  return supabaseConfigured() || getServiceRoleConfig() ? 'supabase' : 'json';
+  return supabaseConfigured() ? 'supabase' : 'json';
 }
 
+/**
+ * Seleciona o store.
+ *
+ * - Supabase: SEMPRE com o access token do usuário autenticado, para que o RLS
+ *   seja aplicado com `auth.uid()`.
+ * - Nunca existe fallback para service role em requisições de usuário.
+ * - JSON local: apenas desenvolvimento/demonstração, nunca em produção.
+ */
 export async function getStore(request: Request): Promise<DataStore> {
   if (supabaseConfigured()) {
-    // Caminho normal: usa a sessão do usuário, então o RLS é aplicado
-    // com o role `authenticated` e auth.uid().
     const session = await getRequestSession(request);
-    if (session) {
-      const url = getSupabaseUrl();
-      const apiKey = getSupabasePublishableKey();
-      if (!url || !apiKey) {
-        throw new Error('Supabase configurado sem URL ou publishable key.');
-      }
-      return new SupabaseStore({ url, apiKey, accessToken: session.accessToken });
+    if (!session) {
+      throw new AppError('Sessão do Supabase não encontrada ou expirada.', 401);
     }
-
-    // Fallback apenas para o login por PIN (sem sessão Supabase).
-    if (process.env.APP_ACCESS_PIN) {
-      const serviceRole = getServiceRoleConfig();
-      if (serviceRole) return new SupabaseStore(serviceRole);
+    const url = getSupabaseUrl();
+    const apiKey = getSupabasePublishableKey();
+    if (!url || !apiKey) {
+      throw new AppError('Supabase configurado sem URL ou chave publishable.', 503);
     }
-
-    throw new AppError('Sessão do Supabase não encontrada.', 401);
+    return new SupabaseStore({ url, apiKey, accessToken: session.accessToken });
   }
 
-  // Modo servidor legado: apenas service role, sem Supabase Auth.
-  const serviceRole = getServiceRoleConfig();
-  if (serviceRole) return new SupabaseStore(serviceRole);
+  if (isProduction()) {
+    throw new AppError('Armazenamento compartilhado não configurado.', 503);
+  }
+
+  if (!demoModeAllowed()) {
+    throw new AppError('Configure o Supabase para usar a aplicação.', 503);
+  }
 
   if (!jsonStore) jsonStore = new JsonStore();
   return jsonStore;

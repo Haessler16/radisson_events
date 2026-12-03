@@ -8,7 +8,7 @@ import type {
   PaymentRecord,
   ReservationRecord,
   ReservationView,
-} from '../domain/types';
+} from '../domain/types.ts';
 import { buildReservationView, sortReservationsNewestFirst } from '../domain/pricing.ts';
 
 export const STORE_SCHEMA_VERSION = 1;
@@ -319,7 +319,9 @@ export function createSeedData(): StoreData {
         entityId: 'seed',
         action: 'seed_inicial',
         actorEmployeeId: null,
+        actorUserId: null,
         actorLabel: 'Sistema',
+        requestId: null,
         beforeState: null,
         afterState: { reservations: reservations.length },
         metadata: {

@@ -1,19 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { Actor, AuditLogRecord } from '../domain/types';
+import type { Actor, AuditLogRecord } from '../domain/types.ts';
+import { AppError } from '../security/errors.ts';
 
-export class AppError extends Error {
-  status: number;
-  details?: unknown;
-
-  constructor(message: string, status = 400, details?: unknown) {
-    super(message);
-    this.name = 'AppError';
-    this.status = status;
-    this.details = details;
-  }
-}
+export { AppError } from '../security/errors.ts';
 
 export function actorLabel(actor: Actor): string {
+  // O label nunca é aceito do cliente: só é preenchido depois que o store
+  // resolve o funcionário no banco (ver SupabaseStore/JsonStore).
   return actor.label?.trim() || 'Operação compartilhada';
 }
 
@@ -23,7 +16,7 @@ function maskPhone(value: string): string {
   return `****${digits.slice(-4)}`;
 }
 
-/** Evita gravar telefone completo em logs de auditoria (proteção de dados pessoais). */
+/** Minimização de dados pessoais nos logs de auditoria. */
 export function sanitizeForAudit(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => sanitizeForAudit(item));
   if (!value || typeof value !== 'object') return value;
@@ -53,7 +46,9 @@ export function makeAudit(input: {
     entityId: input.entityId,
     action: input.action,
     actorEmployeeId: input.actor.employeeId ?? null,
+    actorUserId: input.actor.userId ?? null,
     actorLabel: actorLabel(input.actor),
+    requestId: input.actor.requestId ?? null,
     beforeState: sanitizeForAudit(input.beforeState),
     afterState: sanitizeForAudit(input.afterState),
     metadata: input.metadata ?? {},

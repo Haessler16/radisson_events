@@ -1,10 +1,36 @@
-import { supabaseConfigured } from './supabase/env';
-import { getRequestSession } from './supabase/request';
+/**
+ * Autenticação.
+ *
+ * Fonte de verdade: Supabase Auth (cookies gerenciados por @supabase/ssr).
+ * O acesso por PIN existe apenas para desenvolvimento/demonstração, é
+ * desabilitado em produção (`pinAuthEnabled()`), assina com
+ * APP_SESSION_SECRET obrigatório e nunca dá acesso a operações privilegiadas.
+ *
+ * Nenhum segredo tem fallback previsível: sem configuração válida o mecanismo
+ * falha fechado.
+ */
+import {
+  CSRF_COOKIE_NAME,
+  SESSION_TTL_SECONDS,
+  demoModeAllowed,
+  getSigningSecret,
+  isProduction,
+  pinAuthEnabled,
+} from './security/config.ts';
+import { readCookieValue, serializeCookie } from './security/cookies.ts';
+import { securityLog } from './security/logging.ts';
+import { supabaseConfigured } from './supabase/env.ts';
+import { getRequestSession } from './supabase/request.ts';
 
 const COOKIE_NAME = 'radisson_session';
-const SESSION_TTL_SECONDS = 60 * 60 * 12;
-
 const encoder = new TextEncoder();
+
+export type RequestIdentity = {
+  method: 'supabase' | 'pin' | 'demo';
+  userId: string | null;
+  /** Valor estável por sessão, usado para vincular o token CSRF. */
+  sessionId: string;
+};
 
 function bytesToHex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes))
@@ -29,89 +55,177 @@ async function sha256(value: string): Promise<string> {
   return bytesToHex(digest);
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
 export function authRequired(): boolean {
-  return supabaseConfigured() || Boolean(process.env.APP_ACCESS_PIN);
+  if (isProduction()) return true; // falha fechada: produção sempre exige sessão
+  return supabaseConfigured() || pinAuthEnabled() || !demoModeAllowed();
 }
 
 async function hasSupabaseSession(request: Request): Promise<boolean> {
   if (!supabaseConfigured()) return false;
-  return Boolean(await getRequestSession(request));
+  try {
+    return Boolean(await getRequestSession(request));
+  } catch {
+    return false;
+  }
 }
 
-function sessionSecret(): string {
-  return (
-    process.env.APP_SESSION_SECRET ||
-    `radisson-session-${process.env.APP_ACCESS_PIN ?? 'demo'}`
-  );
-}
-
+/** Valida o PIN em tempo constante. Desabilitado fora do modo de demonstração. */
 export async function verifyPin(pin: string): Promise<boolean> {
+  if (!pinAuthEnabled()) return false;
   const expected = process.env.APP_ACCESS_PIN;
   if (!expected) return false;
   const [givenHash, expectedHash] = await Promise.all([sha256(pin), sha256(expected)]);
-  if (givenHash.length !== expectedHash.length) return false;
-  let difference = 0;
-  for (let index = 0; index < givenHash.length; index += 1) {
-    difference |= givenHash.charCodeAt(index) ^ expectedHash.charCodeAt(index);
-  }
-  return difference === 0;
+  return constantTimeEqual(givenHash, expectedHash);
 }
 
 export async function createSessionToken(): Promise<string> {
+  if (!pinAuthEnabled()) {
+    throw new Error('Sessão por PIN desabilitada.');
+  }
   const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
   const payload = `${expiresAt}.${crypto.randomUUID()}`;
-  const signature = await hmac(payload, sessionSecret());
+  const signature = await hmac(payload, getSigningSecret());
   return `${payload}.${signature}`;
 }
 
 export async function verifySessionToken(token: string | undefined | null): Promise<boolean> {
-  if (!process.env.APP_ACCESS_PIN) return false;
+  // Em produção o PIN não existe, portanto nenhum token de PIN é aceito.
+  if (!pinAuthEnabled()) return false;
   if (!token) return false;
+
   const parts = token.split('.');
   if (parts.length !== 3) return false;
   const [expiresAtRaw, nonce, signature] = parts;
+  if (!/^\d{10,16}$/.test(expiresAtRaw) || nonce.length < 8) return false;
+
   const expiresAt = Number(expiresAtRaw);
-  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
-  const expected = await hmac(`${expiresAtRaw}.${nonce}`, sessionSecret());
-  if (signature.length !== expected.length) return false;
-  let difference = 0;
-  for (let index = 0; index < signature.length; index += 1) {
-    difference |= signature.charCodeAt(index) ^ expected.charCodeAt(index);
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || expiresAt < now) return false;
+  // Um token não pode ter vida útil maior que a configurada.
+  if (expiresAt > now + SESSION_TTL_SECONDS * 1000 + 60_000) return false;
+
+  let expected: string;
+  try {
+    expected = await hmac(`${expiresAtRaw}.${nonce}`, getSigningSecret());
+  } catch {
+    return false;
   }
-  return difference === 0;
+  return constantTimeEqual(signature, expected);
 }
 
-export function readCookie(request: Request, name = COOKIE_NAME): string | null {
-  const header = request.headers.get('cookie');
-  if (!header) return null;
-  for (const part of header.split(';')) {
-    const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('='));
+export const readCookie = readCookieValue;
+
+/**
+ * Identidade da requisição. Retorna null quando não há sessão válida.
+ * Nunca usa headers controlados pelo cliente (x-actor-*) como identidade.
+ */
+export async function getRequestIdentity(request: Request): Promise<RequestIdentity | null> {
+  if (supabaseConfigured()) {
+    try {
+      const session = await getRequestSession(request);
+      if (session?.userId) {
+        return { method: 'supabase', userId: session.userId, sessionId: session.userId };
+      }
+    } catch {
+      // segue para o modo de demonstração (fora de produção)
+    }
   }
+
+  if (pinAuthEnabled()) {
+    const token = readCookieValue(request, COOKIE_NAME);
+    if (token && (await verifySessionToken(token))) {
+      return { method: 'pin', userId: null, sessionId: token };
+    }
+  }
+
+  // Demonstração local (nunca em produção): sessão fixa por processo, somente
+  // para que o pipeline de CSRF/rate limiting continue ativo nos testes manuais.
+  if (demoModeAllowed()) {
+    return { method: 'demo', userId: null, sessionId: 'demo-local' };
+  }
+
   return null;
 }
 
 export async function isAuthenticated(request: Request): Promise<boolean> {
-  if (await hasSupabaseSession(request)) return true;
-  if (!authRequired()) return true;
-  if (!process.env.APP_ACCESS_PIN) return false;
-  return verifySessionToken(readCookie(request));
+  const identity = await getRequestIdentity(request);
+  if (identity) return true;
+  // Modo demonstração local: sem autenticação apenas fora de produção.
+  if (demoModeAllowed()) return !authRequired();
+  return false;
+}
+
+export function requestIsHttps(request: Request): boolean {
+  if (isProduction()) return true;
+  if (request.headers.get('x-forwarded-proto') === 'https') return true;
+  try {
+    return new URL(request.url).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function sessionCookie(token: string, secure = true): string {
-  const flags = [
-    `${COOKIE_NAME}=${encodeURIComponent(token)}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${SESSION_TTL_SECONDS}`,
-    ...(secure ? ['Secure'] : []),
-  ];
-  return flags.join('; ');
+  return serializeCookie({
+    name: COOKIE_NAME,
+    value: token,
+    maxAgeSeconds: SESSION_TTL_SECONDS,
+    httpOnly: true,
+    secure,
+    sameSite: 'Strict',
+    path: '/',
+  });
 }
 
 export function clearSessionCookie(): string {
-  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return serializeCookie({
+    name: COOKIE_NAME,
+    value: '',
+    maxAgeSeconds: 0,
+    httpOnly: true,
+    secure: isProduction(),
+    sameSite: 'Strict',
+    path: '/',
+  });
 }
 
-export { COOKIE_NAME };
+/** Cookie CSRF legível pelo cliente (double submit) — não é credencial. */
+export function csrfCookie(token: string, secure = true): string {
+  return serializeCookie({
+    name: CSRF_COOKIE_NAME,
+    value: token,
+    maxAgeSeconds: SESSION_TTL_SECONDS,
+    httpOnly: false,
+    secure,
+    sameSite: 'Lax',
+    path: '/',
+  });
+}
+
+export function clearCsrfCookie(): string {
+  return serializeCookie({
+    name: CSRF_COOKIE_NAME,
+    value: '',
+    maxAgeSeconds: 0,
+    httpOnly: false,
+    secure: isProduction(),
+    sameSite: 'Lax',
+    path: '/',
+  });
+}
+
+export function logAuthFailure(reason: string, requestId?: string): void {
+  securityLog('auth.failure', { reason, requestId });
+}
+
+export { csrfTokenForSession } from './security/csrf.ts';
+export { COOKIE_NAME, CSRF_COOKIE_NAME, SESSION_TTL_SECONDS };

@@ -8,7 +8,7 @@ import type {
   InfoBlockRecord,
   PaymentRecord,
   ReservationRecord,
-} from '../domain/types';
+} from '../domain/types.ts';
 import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
@@ -20,7 +20,7 @@ import type {
   InfoBlockInput,
   ReservationStateInput,
   UpdateReservationInput,
-} from './types';
+} from './types.ts';
 
 function dataFilePath(): string {
   return process.env.DATA_FILE
@@ -86,6 +86,24 @@ function findEmployee(data: StoreData, employeeId: string) {
   return employee;
 }
 
+/**
+ * Atribuição operacional resolvida no servidor: existência + estado ativo.
+ * Um header forjado com id inexistente/inativo é recusado, e o label sempre
+ * vem do cadastro (nunca do cliente).
+ */
+function resolveActor(data: StoreData, actor: Actor): Actor {
+  if (!actor.employeeId) return { ...actor, employeeId: null, label: 'Operação compartilhada' };
+  const employee = data.employees.find((item) => item.id === actor.employeeId);
+  if (!employee) throw new AppError('Funcionário responsável não encontrado.', 422);
+  if (!employee.active) {
+    throw new AppError(
+      'O funcionário selecionado está inativo. Selecione um funcionário ativo.',
+      422,
+    );
+  }
+  return { ...actor, employeeId: employee.id, label: employee.name };
+}
+
 function findReservation(data: StoreData, id: string) {
   const index = data.reservations.findIndex((item) => item.id === id);
   if (index < 0) throw new AppError('Reserva não encontrada.', 404);
@@ -137,7 +155,14 @@ export class JsonStore implements DataStore {
       const data = await readData();
       validateCounts(input.adults, input.children, input.courtesy);
       const event = findEvent(data, input.eventId);
-      findEmployee(data, input.employeeId);
+      const owner = findEmployee(data, input.employeeId);
+      if (!owner.active) {
+        throw new AppError(
+          'O funcionário responsável está inativo. Selecione um funcionário ativo.',
+          422,
+        );
+      }
+      const actorContext = resolveActor(data, actor);
       validateOverride(input.statusOverride, input.statusOverrideReason);
       const now = new Date().toISOString();
       const totalCents = totalForCounts(
@@ -171,7 +196,7 @@ export class JsonStore implements DataStore {
         canceledAt: null,
         canceledReason: null,
         dataQualityFlags: [],
-        createdByEmployeeId: actor.employeeId,
+        createdByEmployeeId: actorContext.employeeId,
         createdAt: now,
         updatedAt: now,
       };
@@ -186,7 +211,7 @@ export class JsonStore implements DataStore {
           paidAt: input.paidAt,
           note: 'Pagamento inicial no cadastro.',
           origin: 'manual',
-          createdByEmployeeId: actor.employeeId,
+          createdByEmployeeId: actorContext.employeeId,
           createdAt: now,
         });
       }
@@ -196,7 +221,7 @@ export class JsonStore implements DataStore {
           entityType: 'reservation',
           entityId: reservation.id,
           action: 'reserva_criada',
-          actor,
+          actor: actorContext,
           beforeState: null,
           afterState: reservation,
           metadata: { valorTotalCentavos: totalCents },
@@ -217,7 +242,14 @@ export class JsonStore implements DataStore {
       const { reservation, index } = findReservation(data, id);
       validateCounts(input.adults, input.children, input.courtesy);
       const event = findEvent(data, input.eventId);
-      findEmployee(data, input.employeeId);
+      const owner = findEmployee(data, input.employeeId);
+      if (!owner.active) {
+        throw new AppError(
+          'O funcionário responsável está inativo. Selecione um funcionário ativo.',
+          422,
+        );
+      }
+      const actorContext = resolveActor(data, actor);
       validateOverride(input.statusOverride, input.statusOverrideReason);
       const before = { ...reservation };
       const totalCents = applyNewTotal(
@@ -249,7 +281,7 @@ export class JsonStore implements DataStore {
           entityType: 'reservation',
           entityId: id,
           action: 'reserva_atualizada',
-          actor,
+          actor: actorContext,
           beforeState: before,
           afterState: updated,
           metadata: {
@@ -272,6 +304,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const { reservation, index } = findReservation(data, id);
+      const actorContext = resolveActor(data, actor);
       const reason = requireReason(input.reason, 'alterar o estado da reserva');
       validateOverride(input.statusOverride ?? null, input.statusOverrideReason ?? reason);
       const before = { ...reservation };
@@ -313,7 +346,7 @@ export class JsonStore implements DataStore {
             : input.waitlist === false
               ? 'reserva_reativada'
               : 'estado_alterado',
-          actor,
+          actor: actorContext,
           beforeState: before,
           afterState: updated,
           metadata: { motivo: reason },
@@ -332,6 +365,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const { reservation, index } = findReservation(data, reservationId);
+      const actorContext = resolveActor(data, actor);
       if (reservation.canceledAt) {
         throw new AppError('Não é possível lançar pagamento em reserva cancelada.', 422);
       }
@@ -347,7 +381,7 @@ export class JsonStore implements DataStore {
         paidAt: input.paidAt || todayIsoDate(),
         note: input.note.trim(),
         origin: 'manual',
-        createdByEmployeeId: actor.employeeId,
+        createdByEmployeeId: actorContext.employeeId,
         createdAt: now,
       };
       data.payments.push(payment);
@@ -357,7 +391,7 @@ export class JsonStore implements DataStore {
           entityType: 'payment',
           entityId: payment.id,
           action: 'pagamento_lancado',
-          actor,
+          actor: actorContext,
           beforeState: null,
           afterState: payment,
           metadata: { reservaId: reservationId, valorCentavos: payment.amountCents },
@@ -379,6 +413,7 @@ export class JsonStore implements DataStore {
         (payment) => payment.id === paymentId && payment.reservationId === reservationId,
       );
       if (index < 0) throw new AppError('Pagamento não encontrado.', 404);
+      const actorContext = resolveActor(data, actor);
       const before = data.payments[index];
       data.payments.splice(index, 1);
       data.auditLogs.push(
@@ -386,7 +421,7 @@ export class JsonStore implements DataStore {
           entityType: 'payment',
           entityId: paymentId,
           action: 'pagamento_excluido',
-          actor,
+          actor: actorContext,
           beforeState: before,
           afterState: null,
           metadata: { reservaId: reservationId },
@@ -399,6 +434,7 @@ export class JsonStore implements DataStore {
   async createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }> {
     return withLock(async () => {
       const data = await readData();
+      const actorContext = resolveActor(data, actor);
       const trimmed = name.trim();
       if (data.employees.some((employee) => normalizeEmployeeKey(employee.name) === normalizeEmployeeKey(trimmed))) {
         throw new AppError('Já existe um funcionário com esse nome.', 409);
@@ -415,7 +451,7 @@ export class JsonStore implements DataStore {
           entityType: 'employee',
           entityId: employee.id,
           action: 'funcionario_criado',
-          actor,
+          actor: actorContext,
           beforeState: null,
           afterState: employee,
         }),
@@ -434,6 +470,7 @@ export class JsonStore implements DataStore {
       const data = await readData();
       const index = data.employees.findIndex((employee) => employee.id === id);
       if (index < 0) throw new AppError('Funcionário não encontrado.', 404);
+      const actorContext = resolveActor(data, actor);
       const before = { ...data.employees[index] };
       const updated = {
         ...before,
@@ -456,7 +493,7 @@ export class JsonStore implements DataStore {
           entityType: 'employee',
           entityId: id,
           action: 'funcionario_atualizado',
-          actor,
+          actor: actorContext,
           beforeState: before,
           afterState: updated,
         }),
@@ -468,6 +505,7 @@ export class JsonStore implements DataStore {
   async saveInfoBlocks(blocks: InfoBlockInput[], actor: Actor): Promise<InfoBlockRecord[]> {
     return withLock(async () => {
       const data = await readData();
+      const actorContext = resolveActor(data, actor);
       const before = data.infoBlocks;
       const now = new Date().toISOString();
       const updated: InfoBlockRecord[] = blocks.map((block, index) => ({
@@ -484,7 +522,7 @@ export class JsonStore implements DataStore {
           entityType: 'info_block',
           entityId: 'todos',
           action: 'informacoes_atualizadas',
-          actor,
+          actor: actorContext,
           beforeState: before,
           afterState: updated,
         }),
@@ -498,6 +536,23 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       findEvent(data, input.eventId);
+      const actorContext = resolveActor(data, actor);
+
+      // Idempotência: repetir a confirmação do mesmo lote não duplica dados.
+      const existingBatch = input.idempotencyKey
+        ? data.importBatches.find((batch) => batch.idempotencyKey === input.idempotencyKey)
+        : undefined;
+      if (existingBatch) {
+        return {
+          batchId: existingBatch.id,
+          imported: existingBatch.importedRows,
+          skipped: existingBatch.skippedRows,
+          createdEmployees: [],
+          duplicates: [],
+          replayed: true,
+        };
+      }
+
       const employeeByName = new Map(
         data.employees.map((employee) => [normalizeEmployeeKey(employee.name), employee]),
       );
@@ -633,7 +688,8 @@ export class JsonStore implements DataStore {
         skippedRows: input.skippedRows + (input.rows.length - imported),
         reviewRows: input.reviewRows,
         errors: input.errors,
-        createdByEmployeeId: actor.employeeId,
+        createdByEmployeeId: actorContext.employeeId,
+        idempotencyKey: input.idempotencyKey ?? null,
         createdAt: now,
       });
       data.auditLogs.push(
@@ -641,7 +697,7 @@ export class JsonStore implements DataStore {
           entityType: 'import_batch',
           entityId: batchId,
           action: 'importacao_confirmada',
-          actor,
+          actor: actorContext,
           beforeState: null,
           afterState: {
             fileName: input.fileName,
@@ -659,6 +715,7 @@ export class JsonStore implements DataStore {
         skipped: input.rows.length - imported,
         createdEmployees,
         duplicates,
+        replayed: false,
       };
     });
   }

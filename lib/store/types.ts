@@ -8,7 +8,7 @@ import type {
   PaymentMethod,
   PaymentRecord,
   ReservationRecord,
-} from '../domain/types';
+} from '../domain/types.ts';
 
 export type CreateReservationInput = {
   eventId: string;

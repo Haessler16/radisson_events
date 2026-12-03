@@ -1,8 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseConfigured } from "@/lib/supabase/env";
 import { updateSession } from "@/lib/supabase/middleware";
+import { assertTrustedOrigin, isMutation } from "@/lib/security/csrf";
+import {
+  buildContentSecurityPolicy,
+  cspHeaderName,
+  generateNonce,
+  staticSecurityHeaders,
+} from "@/lib/security/headers";
 
 const CACHE_HEADERS = ["cache-control", "expires", "pragma"] as const;
+
+function harden(response: NextResponse, csp: string, headerName: string): NextResponse {
+  const production = process.env.NODE_ENV === "production";
+  for (const [key, value] of Object.entries(staticSecurityHeaders(production))) {
+    response.headers.set(key, value);
+  }
+  response.headers.set(headerName, csp);
+  return response;
+}
 
 function withSessionCookies(response: NextResponse, supabaseResponse: NextResponse) {
   supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
@@ -14,38 +30,85 @@ function withSessionCookies(response: NextResponse, supabaseResponse: NextRespon
 }
 
 export async function middleware(request: NextRequest) {
-  // Sin Supabase configurado, se conserva el modo demo/PIN actual.
-  if (!supabaseConfigured()) {
-    return NextResponse.next();
-  }
+  const production = process.env.NODE_ENV === "production";
+  const nonce = generateNonce();
+  const reportOnly = process.env.CSP_MODE === "report-only";
+  const csp = buildContentSecurityPolicy(nonce, {
+    development: !production,
+    reportUri:
+      process.env.CSP_REPORT_URI ?? (production ? "/api/csp-report" : undefined),
+  });
+  const headerName = cspHeaderName(reportOnly);
 
-  const { supabaseResponse, user } = await updateSession(request);
   const { pathname } = request.nextUrl;
-  const isLogin = pathname === "/login";
   const isApi = pathname.startsWith("/api");
 
-  // Las rutas de API responden 401 por su cuenta (requireAuth), no se redirigen.
+  // Camada 1 de CSRF: nenhuma mutação de API sem origem confiável.
+  // (As rotas revalidam; o middleware barra cedo, antes de qualquer processamento.)
+  if (isApi && isMutation(request.method) && pathname !== "/api/csp-report") {
+    try {
+      assertTrustedOrigin(request);
+    } catch {
+      return harden(
+        NextResponse.json(
+          { error: "Origem da requisição não autorizada." },
+          { status: 403 },
+        ),
+        csp,
+        headerName,
+      );
+    }
+  }
+
+  // Headers repassados aos Server Components: Next.js aplica o nonce aos seus
+  // próprios scripts inline quando encontra a CSP no request.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set(headerName, csp);
+  requestHeaders.set("content-security-policy", csp);
+
+  // Sem Supabase configurado, mantém o modo demonstração local (fora de produção).
+  if (!supabaseConfigured()) {
+    return harden(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+      csp,
+      headerName,
+    );
+  }
+
+  const { supabaseResponse, user } = await updateSession(request, requestHeaders);
+  const isLogin = pathname === "/login";
+
+  // Rotas de API respondem 401 por conta própria (handleRoute), não são redirecionadas.
   if (!user && !isLogin && !isApi) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
     url.searchParams.set("next", pathname);
-    return withSessionCookies(NextResponse.redirect(url), supabaseResponse);
+    return harden(
+      withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+      csp,
+      headerName,
+    );
   }
 
   if (user && isLogin) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     url.search = "";
-    return withSessionCookies(NextResponse.redirect(url), supabaseResponse);
+    return harden(
+      withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+      csp,
+      headerName,
+    );
   }
 
-  return supabaseResponse;
+  return harden(supabaseResponse, csp, headerName);
 }
 
 export const config = {
   matcher: [
-    // Excluye assets estáticos e imágenes para no refrescar sesión de más.
+    // Exclui assets estáticos e imagens para não renovar sessão sem necessidade.
     "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

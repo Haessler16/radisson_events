@@ -6,7 +6,7 @@ import type {
   ReservationView,
   EventRecord,
   EmployeeRecord,
-} from './types';
+} from './types.ts';
 
 /**
  * Tabela comercial aprovada para novas reservas (1º lote / PDF).

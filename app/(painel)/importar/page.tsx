@@ -18,12 +18,14 @@ import { PageHeader } from '@/components/ui/page-header';
 import { LoadingState } from '@/components/ui/feedback';
 import {
   buildExistingImportIndex,
+  MAX_IMPORT_FILE_BYTES,
   parseImportSheet,
   previewSummary,
   type ImportPreview,
   type ImportPreviewRow,
   type ImportSeverity,
 } from '@/lib/import/parse';
+import { escapeCsvCell, safeDownloadFileName } from '@/lib/security/sanitize';
 import type { ImportCommitResult } from '@/lib/domain/types';
 import { formatMoney } from '@/lib/domain/pricing';
 
@@ -113,7 +115,8 @@ function downloadCsv(preview: ImportPreview, result: ImportCommitResult | null) 
       row.issues.map((issue) => issue.message).join(' | '),
       outcome,
     ]
-      .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
+      // Neutraliza fórmulas (=, +, -, @) para evitar CSV/Excel Formula Injection.
+      .map((cell) => escapeCsvCell(cell))
       .join(';');
   });
   const csv = `\uFEFF${header.join(';')}\n${lines.join('\n')}`;
@@ -121,7 +124,10 @@ function downloadCsv(preview: ImportPreview, result: ImportCommitResult | null) 
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `relatorio-importacao-${preview.fileName.replace(/\.[^.]+$/, '')}.csv`;
+  anchor.download = safeDownloadFileName(
+    `relatorio-importacao-${preview.fileName.replace(/\.[^.]+$/, '')}.csv`,
+    'relatorio-importacao.csv',
+  );
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -138,6 +144,8 @@ export default function ImportPage() {
   const [result, setResult] = useState<ImportCommitResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, number>>({});
+  // Chave de idempotência: um duplo clique/retry não importa o lote duas vezes.
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const events = data?.events ?? [];
   const selectedEvent =
@@ -156,7 +164,32 @@ export default function ImportPage() {
       setError('Formato não suportado. Envie um arquivo .xlsx, .xls ou .csv.');
       return;
     }
+    if (file.size === 0) {
+      setError('O arquivo está vazio.');
+      return;
+    }
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      setError(
+        `O arquivo excede o limite de ${Math.round(MAX_IMPORT_FILE_BYTES / 1024 / 1024)} MB.`,
+      );
+      return;
+    }
+    // O MIME é apenas uma verificação complementar à extensão e à estrutura
+    // real do arquivo (validada no parser).
+    const allowedMime = [
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-excel',
+      'text/csv',
+      'text/plain',
+      'application/octet-stream',
+      '',
+    ];
+    if (!allowedMime.includes(file.type)) {
+      setError('Tipo de arquivo não permitido. Envie .xlsx, .xls ou .csv.');
+      return;
+    }
     if (!data) return;
+    setIdempotencyKey(crypto.randomUUID());
     try {
       const arrayBuffer = await file.arrayBuffer();
       const index = buildExistingImportIndex(data.reservations, data.employees);
@@ -267,6 +300,7 @@ export default function ImportPage() {
       const response = await mutate<CommitResponse>('/api/import', 'POST', {
         fileName: preview.fileName,
         eventId: selectedEvent.id,
+        idempotencyKey,
         rows: rows.map((row) => ({
           rowNumber: row.rowNumber,
           sheetName: row.sheetName,
@@ -292,6 +326,8 @@ export default function ImportPage() {
           .map((row) => `Linha ${row.rowNumber}: ${issueText(row)}`),
       });
       setResult(response.result);
+      // Um novo lote exige nova chave; retries do mesmo lote reutilizam a atual.
+      setIdempotencyKey(crypto.randomUUID());
       notify(
         `${response.result.imported} reserva(s) importada(s). ${
           response.result.skipped
@@ -314,6 +350,7 @@ export default function ImportPage() {
     setError('');
     setFilter('all');
     setOverrides({});
+    setIdempotencyKey(crypto.randomUUID());
     if (inputRef.current) inputRef.current.value = '';
   }
 

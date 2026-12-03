@@ -1,85 +1,168 @@
-import { ZodError, z, type ZodTypeAny } from 'zod';
-import { AppError } from './store/audit';
-import { isAuthenticated } from './auth';
-import type { Actor } from './domain/types';
+/**
+ * Pipeline compartilhado das rotas de API.
+ *
+ * Toda rota passa por: origem confiável (CSRF camada 1) → sessão autenticada →
+ * token CSRF vinculado à sessão → rate limit → validação de entrada.
+ * Headers do cliente nunca autorizam nada: `x-actor-id` é apenas atribuição
+ * operacional, validada no banco de dados.
+ */
+import { ZodError, type ZodTypeAny, type z } from 'zod';
+import { getRequestIdentity, type RequestIdentity } from './auth.ts';
+import type { Actor } from './domain/types.ts';
+import { AppError, ForbiddenError, ValidationError } from './security/errors.ts';
+import { assertTrustedOrigin, isMutation, verifyCsrfToken } from './security/csrf.ts';
+import { securityLog } from './security/logging.ts';
+import {
+  assertJsonContentType,
+  assertPlainObject,
+  parseJsonBody,
+  readBodyWithLimit,
+  DEFAULT_MAX_BODY_BYTES,
+} from './security/request.ts';
+import type { RateLimitRule } from './security/rate-limit.ts';
+import { enforceRateLimit, rateLimitIdentifier } from './security/rate-limit.ts';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type RouteContext = {
+  requestId: string;
+  identity: RequestIdentity | null;
+  actor: Actor;
+};
+
+export type RouteOptions = {
+  auth?: 'required' | 'optional';
+  rateLimit?: RateLimitRule & { scope?: 'ip' | 'user' };
+  /** Somente para rotas que estabelecem a sessão (antes de existir CSRF). */
+  skipCsrf?: boolean;
+  /**
+   * Somente para endpoints de telemetria (ex.: relatórios CSP) que não
+   * alteram dados e podem não enviar Origin.
+   */
+  skipOriginCheck?: boolean;
+};
 
 export function json(data: unknown, init: ResponseInit = {}): Response {
-  return new Response(JSON.stringify(data), {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      ...(init.headers ?? {}),
-    },
-  });
-}
-
-export async function requireAuth(request: Request): Promise<void> {
-  if (!(await isAuthenticated(request))) {
-    throw new AppError('Sessão expirada ou não autenticada.', 401);
-  }
-}
-
-export function actorFromRequest(request: Request): Actor {
-  const employeeId = request.headers.get('x-actor-id')?.trim() || null;
-  const rawLabel = request.headers.get('x-actor-label')?.trim() || '';
-  let label = rawLabel;
-  try {
-    label = decodeURIComponent(rawLabel);
-  } catch {
-    label = rawLabel;
-  }
-  return { employeeId, label: label || 'Operação compartilhada' };
+  const headers = new Headers(init.headers);
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(JSON.stringify(data), { ...init, headers });
 }
 
 export async function readJson<S extends ZodTypeAny>(
   request: Request,
   schema: S,
+  options: { maxBytes?: number } = {},
 ): Promise<z.output<S>> {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    throw new AppError('Corpo da requisição inválido: envie JSON.', 400);
-  }
+  assertJsonContentType(request);
+  const text = await readBodyWithLimit(request, options.maxBytes ?? DEFAULT_MAX_BODY_BYTES);
+  const body = parseJsonBody(text);
+  assertPlainObject(body);
   try {
     return schema.parse(body);
   } catch (error) {
     if (error instanceof ZodError) {
-      throw new AppError('Dados inválidos. Revise os campos destacados.', 422, {
-        issues: error.issues.map((issue) => ({
+      throw new ValidationError(
+        error.issues.slice(0, 20).map((issue) => ({
           path: issue.path.join('.'),
           message: issue.message,
         })),
-      });
+      );
     }
     throw error;
   }
 }
 
-export async function handleRoute(handler: () => Promise<Response>): Promise<Response> {
+/**
+ * Atribuição operacional. O header `x-actor-id` é aceito apenas como
+ * *sugestão* de funcionário responsável; o store verifica existência, estado
+ * ativo e descarta qualquer label enviado pelo cliente. A identidade real vem
+ * da sessão (`identity`).
+ */
+export function resolveActor(request: Request, identity: RequestIdentity | null): Actor {
+  const raw = request.headers.get('x-actor-id')?.trim() ?? '';
+  const employeeId = UUID_PATTERN.test(raw) ? raw : null;
+  return {
+    userId: identity?.userId ?? null,
+    employeeId,
+    label: '',
+    requestId: request.headers.get('x-request-id')?.trim() || undefined,
+  };
+}
+
+async function authorize(request: Request, options: RouteOptions, requestId: string) {
+  const identity = await getRequestIdentity(request);
+
+  if ((options.auth ?? 'required') === 'required' && !identity) {
+    securityLog('authz.denied', { requestId, reason: 'unauthenticated', path: new URL(request.url).pathname });
+    throw new AppError('Sessão expirada ou não autenticada.', 401);
+  }
+
+  if (identity && isMutation(request.method) && !options.skipCsrf) {
+    const valid = await verifyCsrfToken(request, identity.sessionId);
+    if (!valid) {
+      securityLog('csrf.rejected', { requestId, path: new URL(request.url).pathname });
+      throw new ForbiddenError('Requisição não autorizada: token CSRF ausente ou inválido.');
+    }
+  }
+
+  if (options.rateLimit) {
+    const { scope = 'user', ...rule } = options.rateLimit;
+    const identifier =
+      scope === 'ip'
+        ? rateLimitIdentifier(request)
+        : rateLimitIdentifier(request, identity?.userId ?? identity?.sessionId ?? null);
+    await enforceRateLimit(rule, identifier);
+  }
+
+  return { identity };
+}
+
+export async function handleRoute(
+  request: Request,
+  options: RouteOptions,
+  handler: (context: RouteContext) => Promise<Response>,
+): Promise<Response> {
+  const requestId = crypto.randomUUID();
+
   try {
-    return await handler();
+    // Camada 1 de CSRF: qualquer mutação precisa de origem confiável.
+    if (!options.skipOriginCheck) assertTrustedOrigin(request);
+    const { identity } = await authorize(request, options, requestId);
+    const actor: Actor = {
+      ...resolveActor(request, identity),
+      requestId,
+    };
+    const response = await handler({ requestId, identity, actor });
+    response.headers.set('x-request-id', requestId);
+    return response;
   } catch (error) {
     if (error instanceof AppError) {
-      return json({ error: error.message, details: error.details ?? null }, { status: error.status });
+      if (error.status === 401 || error.status === 403 || error.status === 429) {
+        securityLog('request.rejected', {
+          requestId,
+          status: error.status,
+          code: error.name,
+        });
+      }
+      const body: Record<string, unknown> = { error: error.message, requestId };
+      if (error.publicDetails && error.details) body.details = error.details;
+      const headers: Record<string, string> = { 'x-request-id': requestId };
+      if (error.status === 429 && error.details && typeof error.details === 'object') {
+        const retryAfter = (error.details as { retryAfterSeconds?: number }).retryAfterSeconds;
+        if (retryAfter) headers['Retry-After'] = String(retryAfter);
+      }
+      return json(body, { status: error.status, headers });
     }
-    console.error('[api] erro inesperado', error);
-    const message =
-      process.env.NODE_ENV === 'production'
-        ? 'Erro interno. Tente novamente ou contate a gestão.'
-        : error instanceof Error
-          ? error.message
-          : 'Erro interno.';
-    return json({ error: message }, { status: 500 });
+
+    // Erros inesperados: log interno com requestId, resposta genérica.
+    console.error('[api] erro inesperado', { requestId, error });
+    return json(
+      { error: 'Erro interno. Tente novamente ou contate a gestão.', requestId },
+      { status: 500, headers: { 'x-request-id': requestId } },
+    );
   }
 }
 
-export function isHttps(request: Request): boolean {
-  if (request.headers.get('x-forwarded-proto') === 'https') return true;
-  try {
-    return new URL(request.url).protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
+export { AppError };

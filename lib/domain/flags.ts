@@ -1,4 +1,4 @@
-import type { ReservationView } from './types';
+import type { ReservationView } from './types.ts';
 
 /** Flags de qualidade de dados que exigem conferência operacional. */
 export const REVIEW_FLAGS = [

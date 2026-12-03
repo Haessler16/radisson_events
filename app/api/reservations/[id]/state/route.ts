@@ -1,4 +1,4 @@
-import { actorFromRequest, handleRoute, json, readJson, requireAuth } from '@/lib/api';
+import { handleRoute, json, readJson } from '@/lib/api';
 import { getStore } from '@/lib/store';
 import { reservationStateSchema } from '@/lib/validation';
 
@@ -8,16 +8,18 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  return handleRoute(async () => {
-    await requireAuth(request);
-    const { id } = await context.params;
-    const payload = await readJson(request, reservationStateSchema);
-    const store = await getStore(request);
-    const reservation = await store.setReservationState(
-      id,
-      payload,
-      actorFromRequest(request),
-    );
-    return json({ reservation });
-  });
+  return handleRoute(
+    request,
+    { auth: 'required', rateLimit: { bucket: 'reservations:state', limit: 120, windowSeconds: 60 } },
+    async ({ actor }) => {
+      const { id } = await context.params;
+      if (!/^[0-9a-f-]{36}$/i.test(id)) {
+        return json({ error: 'Identificador inválido.' }, { status: 400 });
+      }
+      const payload = await readJson(request, reservationStateSchema);
+      const store = await getStore(request);
+      const reservation = await store.setReservationState(id, payload, actor);
+      return json({ reservation });
+    },
+  );
 }

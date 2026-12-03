@@ -1,4 +1,4 @@
-import { AppError } from '../store/audit';
+import { AppError } from '../store/audit.ts';
 
 export type SupabaseConfig = {
   url: string;
@@ -55,14 +55,16 @@ export class SupabaseRest {
     });
     const text = await response.text();
     if (!response.ok) {
-      let detail = text;
-      try {
-        const parsed = JSON.parse(text) as { message?: string; details?: string; hint?: string };
-        detail = [parsed.message, parsed.details, parsed.hint].filter(Boolean).join(' — ') || text;
-      } catch {
-        // mantém texto bruto
-      }
-      throw new AppError(`Supabase: ${detail || response.statusText}`, response.status, detail);
+      // O detalhe do PostgREST pode conter nomes de políticas/colunas. Ele fica
+      // apenas no log interno; a resposta pública é genérica.
+      console.error('[supabase] requisição recusada', { status: response.status });
+      const forbidden = response.status === 401 || response.status === 403;
+      throw new AppError(
+        forbidden
+          ? 'Operação não permitida pelos controles de acesso.'
+          : 'Falha ao acessar o banco de dados.',
+        response.status,
+      );
     }
     if (!text) return undefined as T;
     return JSON.parse(text) as T;
