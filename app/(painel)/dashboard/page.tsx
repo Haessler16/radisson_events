@@ -161,7 +161,12 @@ export default function DashboardPage() {
         <StatCard
           label="Pessoas confirmadas"
           value={String(totals.people)}
-          sub={`${totals.adults} adultos · ${totals.children} crianças · ${totals.courtesy} cortesias`}
+          sub={
+            <>
+              <span className="text-ink">{totals.adults} adultos · {totals.children} crianças</span>
+              <span className="text-faint">{totals.courtesy > 0 ? ` · ${totals.courtesy} cortesias` : ''}</span>
+            </>
+          }
           icon={Users}
         />
         <StatCard

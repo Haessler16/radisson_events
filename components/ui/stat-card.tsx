@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from "react";
 
 export function StatCard({
   label,
@@ -9,7 +10,7 @@ export function StatCard({
 }: {
   label: string;
   value: string;
-  sub: string;
+  sub: ReactNode;
   icon: LucideIcon;
   tone?: 'gold' | 'green' | 'amber';
 }) {
