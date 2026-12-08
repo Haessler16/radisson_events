@@ -28,7 +28,7 @@ export function StatCard({
         </span>
       </div>
       <div className="stat-number mt-3 break-words">{value}</div>
-      <div className="text-[10px] text-faint mt-2 leading-relaxed">{sub}</div>
+      <div className="text-[12px] text-faint mt-2 leading-relaxed">{sub}</div>
     </div>
   );
 }

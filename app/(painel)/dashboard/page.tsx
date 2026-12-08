@@ -231,9 +231,9 @@ export default function DashboardPage() {
                   {event.name} {event.slug.endsWith('2027') ? '2027' : '2026'}
                 </div>
                 <div className="text-2xl font-semibold mt-3">{count}</div>
-                <div className="text-[10px] text-muted">reservas · {people} pessoas</div>
-                <div className="font-semibold text-sm mt-4">{formatMoney(total)}</div>
-                <div className="text-[10px] text-muted">{formatMoney(paid)} recebidos</div>
+                <div className="text-[12px] text-muted">reservas · {people} pessoas</div>
+                <div className="font-semibold text-lg mt-4">{formatMoney(total)}</div>
+                <div className="text-[12px] text-muted">{formatMoney(paid)} recebidos</div>
               </div>
             ))}
           </div>
