@@ -12,7 +12,7 @@ export function staticSecurityHeaders(production: boolean): Record<string, strin
       ? {
           // HSTS somente em produção. includeSubDomains exige que TODOS os
           // subdomínios usem HTTPS; `preload` fica desativado por decisão
-          // operacional (ver SECURITY_DEPLOYMENT_GUIDE.md).
+          // operacional (ver docs/security/SECURITY_DEPLOYMENT_GUIDE.md).
           'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
         }
       : {}),

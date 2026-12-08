@@ -186,11 +186,11 @@ function resolveColumn(
   return FALLBACK_MAPPING[key] ?? -1;
 }
 
-function normalizeName(value: string): string {
+export function normalizeName(value: string): string {
   return normalizeText(value).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function extractBookingCodes(value: string): string[] {
+export function extractBookingCodes(value: string): string[] {
   return [...new Set(value.match(/\d{7,}/g) ?? [])];
 }
 

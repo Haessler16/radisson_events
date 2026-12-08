@@ -13,6 +13,7 @@ import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } f
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
 import { normalizeEmployeeKey } from '../domain/employees.ts';
+import { normalizeName, extractBookingCodes } from '../import/parse.ts';
 import type {
   CreatePaymentInput,
   CreateReservationInput,
@@ -563,19 +564,19 @@ export class JsonStore implements DataStore {
 
       // O índice de 0001 é (event_id, booking_code): o mesmo código pode existir
       // em eventos diferentes, mas não duas vezes no mesmo evento.
-      const bookingScopeKey = (eventId: string, code: string): string => {
-        const digits = code.replace(/\D/g, '');
-        return digits ? `${eventId}|${digits}` : '';
-      };
       const existingBookings = new Set(
         data.reservations
-          .map((reservation) => bookingScopeKey(reservation.eventId, reservation.bookingCode))
+          .map((reservation) => {
+            const codes = extractBookingCodes(reservation.bookingCode);
+            const code = codes.length === 1 ? codes[0] : '';
+            return code ? `${reservation.eventId}|${code}` : '';
+          })
           .filter(Boolean),
       );
       const existingNames = new Set(
         data.reservations.map(
           (reservation) =>
-            `${reservation.eventId}|${reservation.guestName.toLowerCase().trim()}|${reservation.totalCents}`,
+            `${reservation.eventId}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
         ),
       );
       const sourceKeys = new Set(
@@ -604,9 +605,11 @@ export class JsonStore implements DataStore {
           });
           continue;
         }
-        const bookingKey = row.bookingCode.replace(/\D/g, '');
-        const scopedBookingKey = bookingScopeKey(input.eventId, row.bookingCode);
-        const nameKey = `${input.eventId}|${row.guestName.toLowerCase().trim()}|${row.totalCents}`;
+        const codes = extractBookingCodes(row.bookingCode);
+        const bookingCode = codes.length === 1 ? codes[0] : '';
+        const bookingKey = bookingCode;
+        const scopedBookingKey = bookingCode ? `${input.eventId}|${bookingCode}` : '';
+        const nameKey = `${input.eventId}|${normalizeName(row.guestName)}|${row.totalCents}`;
         if (scopedBookingKey && existingBookings.has(scopedBookingKey)) {
           duplicates.push({
             rowNumber: row.rowNumber,
