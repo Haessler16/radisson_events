@@ -574,12 +574,16 @@ export class SupabaseStore implements DataStore {
     });
 
     // Caminho atômico: reservas, pagamentos, lote e auditoria na mesma transação.
-    // Requer a migration 0002 aplicada no projeto Supabase.
+    // Requer as migrations 0002–0004 aplicadas no projeto Supabase.
     try {
       const result = await this.rest.rpc<{
         batch_id: string;
         imported: number;
+        updated?: number;
+        unchanged?: number;
+        skipped?: number;
         duplicates: { rowNumber: number; guestName: string; reason: string }[];
+        conflicts?: { rowNumber: number; guestName: string; reason: string }[];
         replayed?: boolean;
       }>('import_reservations_batch', {
         p_event_id: input.eventId,
@@ -624,10 +628,15 @@ export class SupabaseStore implements DataStore {
       }
       return {
         batchId: result.batch_id,
-        imported: result.imported,
-        skipped: input.rows.length - result.imported,
+        imported: result.imported ?? 0,
+        updated: result.updated ?? 0,
+        unchanged: result.unchanged ?? 0,
+        skipped:
+          result.skipped ??
+          input.rows.length - (result.imported ?? 0) - (result.updated ?? 0) - (result.unchanged ?? 0),
         createdEmployees: [],
         duplicates: result.duplicates ?? [],
+        conflicts: result.conflicts ?? [],
         replayed: result.replayed === true,
       };
     } catch (error) {
@@ -637,7 +646,7 @@ export class SupabaseStore implements DataStore {
           /could not find the function|schema cache|function public\./i.test(error.message));
       if (missingFunction) {
         throw new AppError(
-          'A importação em lote requer a migration 0002 aplicada no Supabase (função import_reservations_batch).',
+          'A importação em lote requer as migrations 0002–0004 aplicadas no Supabase (função import_reservations_batch).',
           503,
         );
       }

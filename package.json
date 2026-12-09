@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "lint:fix": "next lint --fix",
+    "db:push": "npx supabase db push",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
   },

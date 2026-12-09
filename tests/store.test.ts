@@ -137,7 +137,9 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
     assert.equal(imported.sourceFile, 'historico.xlsx');
     assert.equal(imported.balanceCents, 117156);
 
-    const duplicate = await store.commitImport(
+    // Mesma origem com campos operacionais alterados vira atualização, não
+    // duplicidade. O pagamento e os valores financeiros não podem mudar.
+    const updatedImport = await store.commitImport(
       {
         fileName: 'historico.xlsx',
         eventId: natal.id,
@@ -149,7 +151,7 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
             rowNumber: 9,
             sheetName: 'Natal',
             guestName: 'Hóspede Histórico',
-            phone: '',
+            phone: '(41) 99999-0000',
             bookingCode: '99887766',
             employeeName: 'Leandro',
             stay: true,
@@ -167,8 +169,17 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
       },
       actor,
     );
-    assert.equal(duplicate.imported, 0);
-    assert.equal(duplicate.duplicates.length, 1);
+    assert.equal(updatedImport.imported, 0);
+    assert.equal(updatedImport.updated, 1);
+    assert.equal(updatedImport.unchanged, 0);
+    assert.equal(updatedImport.duplicates.length, 0);
+
+    const updatedReservation = (await store.snapshot()).reservations.find(
+      (item) => item.guestName === 'Hóspede Histórico',
+    );
+    assert.equal(updatedReservation?.phone, '(41) 99999-0000');
+    assert.equal(updatedReservation?.notes, '');
+    assert.equal(updatedReservation?.paidCents, 117156);
 
     const audit = await store.snapshot();
     assert.ok(audit.auditLogs.some((log) => log.action === 'importacao_confirmada'));

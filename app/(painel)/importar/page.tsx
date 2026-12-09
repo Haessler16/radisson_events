@@ -23,28 +23,45 @@ import {
   previewSummary,
   type ImportPreview,
   type ImportPreviewRow,
-  type ImportSeverity,
 } from '@/lib/import/parse';
 import { escapeCsvCell, safeDownloadFileName } from '@/lib/security/sanitize';
-import type { ImportCommitResult } from '@/lib/domain/types';
+import type { ImportCommitResult, ImportRowAction } from '@/lib/domain/types';
 import { formatMoney } from '@/lib/domain/pricing';
 
-type Filter = 'all' | ImportSeverity;
+type RowStatus = ImportRowAction | 'error';
+type Filter = 'all' | RowStatus;
 type CommitResponse = { result: ImportCommitResult };
 
-const SEVERITY_LABEL: Record<ImportSeverity, string> = {
-  ok: 'Pronto',
-  review: 'Revisar',
+const STATUS_LABEL: Record<RowStatus, string> = {
+  create: 'Nova',
+  update: 'Atualizar',
+  unchanged: 'Sem alterações',
   duplicate: 'Duplicado',
+  conflict: 'Revisar',
   error: 'Erro',
 };
 
-const SEVERITY_STYLE: Record<ImportSeverity, string> = {
-  ok: 'bg-emerald-50 text-emerald-700',
-  review: 'bg-amber-50 text-amber-800',
+const STATUS_STYLE: Record<RowStatus, string> = {
+  create: 'bg-emerald-50 text-emerald-700',
+  update: 'bg-blue-50 text-blue-700',
+  unchanged: 'bg-surface-muted text-ink-soft',
   duplicate: 'bg-surface-muted text-ink-soft',
+  conflict: 'bg-amber-50 text-amber-800',
   error: 'bg-rose-50 text-rose-700',
 };
+
+function rowStatus(row: ImportPreviewRow): RowStatus {
+  if (row.severity === 'error') return 'error';
+  if (row.action) return row.action;
+  if (row.severity === 'duplicate') return 'duplicate';
+  if (row.severity === 'review') return 'conflict';
+  return 'create';
+}
+
+function isSelectable(row: ImportPreviewRow): boolean {
+  const status = rowStatus(row);
+  return status === 'create' || status === 'update';
+}
 
 const MAPPING_FIELDS: { key: string; label: string; required?: boolean }[] = [
   { key: 'name', label: 'Nome / hóspede', required: true },
@@ -91,14 +108,20 @@ function downloadCsv(preview: ImportPreview, result: ImportCommitResult | null) 
     'resultado_importacao',
   ];
   const lines = preview.rows.map((row) => {
+    const status = rowStatus(row);
     const duplicate = result?.duplicates.find((item) => item.rowNumber === row.rowNumber);
+    const conflict = result?.conflicts.find((item) => item.rowNumber === row.rowNumber);
     const outcome = duplicate
-      ? `Ignorado: ${duplicate.reason}`
-      : result
-        ? row.selected
-          ? 'Importado'
-          : 'Não selecionado'
-        : '';
+      ? `Duplicado: ${duplicate.reason}`
+      : conflict
+        ? `Revisar: ${conflict.reason}`
+        : result
+          ? row.selected
+            ? status === 'update'
+              ? 'Atualizado'
+              : 'Importado'
+            : 'Não selecionado'
+          : '';
     return [
       row.rowNumber,
       row.guestName,
@@ -110,7 +133,7 @@ function downloadCsv(preview: ImportPreview, result: ImportCommitResult | null) 
       row.totalCents,
       row.paidCents ?? '',
       row.legacyDueCents ?? '',
-      SEVERITY_LABEL[row.severity],
+      STATUS_LABEL[status],
       row.selected ? 'sim' : 'não',
       row.issues.map((issue) => issue.message).join(' | '),
       outcome,
@@ -154,7 +177,7 @@ export default function ImportPage() {
   const visibleRows = useMemo(() => {
     if (!preview) return [];
     if (filter === 'all') return preview.rows;
-    return preview.rows.filter((row) => row.severity === filter);
+    return preview.rows.filter((row) => rowStatus(row) === filter);
   }, [preview, filter]);
 
   async function readFile(file: File, overrideEventName?: 'Natal' | 'Réveillon') {
@@ -260,7 +283,7 @@ export default function ImportPage() {
         ? {
             ...current,
             rows: current.rows.map((row) =>
-              row.key === key && row.severity !== 'error'
+              row.key === key && isSelectable(row)
                 ? { ...row, selected: !row.selected }
                 : row,
             ),
@@ -270,9 +293,7 @@ export default function ImportPage() {
   }
 
   function selectVisible(selected: boolean) {
-    const visibleKeys = new Set(
-      visibleRows.filter((row) => row.severity !== 'error').map((row) => row.key),
-    );
+    const visibleKeys = new Set(visibleRows.filter(isSelectable).map((row) => row.key));
     setPreview((current) =>
       current
         ? {
@@ -287,11 +308,12 @@ export default function ImportPage() {
 
   async function commit() {
     if (!preview || !selectedEvent) return;
-    const rows = preview.rows.filter(
-      (row) => row.selected && row.severity !== 'error',
-    );
+    const rows = preview.rows.filter((row) => row.selected && isSelectable(row));
     if (rows.length === 0) {
-      notify('Selecione ao menos uma linha válida para importar.', 'error');
+      notify(
+        'Selecione ao menos uma reserva nova ou uma atualização válida para importar.',
+        'error',
+      );
       return;
     }
     setBusy(true);
@@ -329,10 +351,12 @@ export default function ImportPage() {
       // Um novo lote exige nova chave; retries do mesmo lote reutilizam a atual.
       setIdempotencyKey(crypto.randomUUID());
       notify(
-        `${response.result.imported} reserva(s) importada(s). ${
-          response.result.skipped
-        } ignorada(s) por duplicidade ou seleção.`,
-        response.result.imported > 0 ? 'success' : 'error',
+        `${response.result.imported} nova(s), ${response.result.updated} atualizada(s), ${
+          response.result.unchanged
+        } sem alterações, ${response.result.duplicates.length} duplicada(s), ${
+          response.result.conflicts.length
+        } para revisão.`,
+        response.result.imported + response.result.updated > 0 ? 'success' : 'error',
       );
     } catch (commitError) {
       setError(
@@ -532,13 +556,15 @@ export default function ImportPage() {
             )}
           </details>
 
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 mb-4">
             {[
               { label: 'Linhas', value: summary.total },
               { label: 'Selecionadas', value: summary.selected },
-              { label: 'Prontas', value: summary.ready },
-              { label: 'Revisar', value: summary.review },
+              { label: 'Novas', value: summary.create },
+              { label: 'Atualizar', value: summary.update },
+              { label: 'Sem alterações', value: summary.unchanged },
               { label: 'Duplicadas', value: summary.duplicate },
+              { label: 'Revisar', value: summary.conflict },
               { label: 'Erros', value: summary.error },
             ].map((item) => (
               <div className="panel p-3" key={item.label}>
@@ -561,7 +587,9 @@ export default function ImportPage() {
           <div className="panel overflow-hidden mb-4">
             <div className="p-4 flex flex-wrap gap-2 items-center justify-between border-b border-line">
               <div className="flex flex-wrap gap-1">
-                {(['all', 'ok', 'review', 'duplicate', 'error'] as Filter[]).map((value) => (
+                {(
+                  ['all', 'create', 'update', 'unchanged', 'duplicate', 'conflict', 'error'] as Filter[]
+                ).map((value) => (
                   <button
                     key={value}
                     className={`rounded-full px-3 py-1.5 text-[11px] border ${
@@ -571,7 +599,7 @@ export default function ImportPage() {
                     }`}
                     onClick={() => setFilter(value)}
                   >
-                    {value === 'all' ? 'Todas' : SEVERITY_LABEL[value]}
+                    {value === 'all' ? 'Todas' : STATUS_LABEL[value]}
                   </button>
                 ))}
               </div>
@@ -614,7 +642,7 @@ export default function ImportPage() {
                           <input
                             type="checkbox"
                             checked={row.selected}
-                            disabled={row.severity === 'error'}
+                            disabled={!isSelectable(row)}
                             onChange={() => toggleRow(row.key)}
                             aria-label={`Selecionar linha ${row.rowNumber} — ${row.guestName}`}
                           />
@@ -645,8 +673,8 @@ export default function ImportPage() {
                         </td>
                         <td>{row.employeeName || 'Sem responsável'}</td>
                         <td className="max-w-[280px]">
-                          <span className={`pill ${SEVERITY_STYLE[row.severity]}`}>
-                            {SEVERITY_LABEL[row.severity]}
+                          <span className={`pill ${STATUS_STYLE[rowStatus(row)]}`}>
+                            {STATUS_LABEL[rowStatus(row)]}
                           </span>
                           {row.issues.length > 0 && (
                             <div className="text-[10px] text-muted mt-1 leading-relaxed">
@@ -687,8 +715,9 @@ export default function ImportPage() {
                     Importação concluída
                   </h3>
                   <p className="text-xs text-muted mt-1">
-                    {result.imported} importada(s) · {result.skipped} ignorada(s) ·{' '}
-                    {result.duplicates.length} duplicidade(s) · lote {result.batchId.slice(0, 8)}
+                    {result.imported} nova(s) · {result.updated} atualizada(s) ·{' '}
+                    {result.unchanged} sem alterações · {result.duplicates.length} duplicada(s) ·{' '}
+                    {result.conflicts.length} para revisão · lote {result.batchId.slice(0, 8)}
                   </p>
                   {result.createdEmployees.length > 0 && (
                     <p className="text-xs text-muted mt-1">
@@ -708,6 +737,20 @@ export default function ImportPage() {
                   </Link>
                 </div>
               </div>
+              {result.conflicts.length > 0 && (
+                <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                  <div className="font-semibold mb-1">
+                    Revisão manual necessária — nenhum valor financeiro foi alterado
+                  </div>
+                  <ul className="space-y-1">
+                    {result.conflicts.map((conflict) => (
+                      <li key={`${conflict.rowNumber}-${conflict.guestName}`}>
+                        Linha {conflict.rowNumber} — {conflict.guestName}: {conflict.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {result.duplicates.length > 0 && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <div className="font-semibold mb-1">Linhas não importadas por duplicidade</div>

@@ -13,7 +13,17 @@ import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } f
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
 import { normalizeEmployeeKey } from '../domain/employees.ts';
-import { normalizeName, extractBookingCodes } from '../import/parse.ts';
+import {
+  extractBookingCodes,
+  financialConflicts,
+  normalizeName,
+  operationalChanges,
+  sourceBookingKey,
+  sourcePositionKey,
+  sourceRowKey,
+  sourceSnapshotFromReservation,
+  type ImportSourceSnapshot,
+} from '../import/identity.ts';
 import type {
   CreatePaymentInput,
   CreateReservationInput,
@@ -539,17 +549,24 @@ export class JsonStore implements DataStore {
       findEvent(data, input.eventId);
       const actorContext = resolveActor(data, actor);
 
-      // Idempotência: repetir a confirmação do mesmo lote não duplica dados.
+      // Idempotência: repetir a confirmação do mesmo lote devolve o resultado
+      // anterior (inclusive atualizações/sem alterações) sem tocar em dados.
       const existingBatch = input.idempotencyKey
         ? data.importBatches.find((batch) => batch.idempotencyKey === input.idempotencyKey)
         : undefined;
       if (existingBatch) {
+        if (existingBatch.result) {
+          return { ...existingBatch.result, replayed: true };
+        }
         return {
           batchId: existingBatch.id,
           imported: existingBatch.importedRows,
+          updated: 0,
+          unchanged: 0,
           skipped: existingBatch.skippedRows,
           createdEmployees: [],
           duplicates: [],
+          conflicts: [],
           replayed: true,
         };
       }
@@ -557,64 +574,210 @@ export class JsonStore implements DataStore {
       const employeeByName = new Map(
         data.employees.map((employee) => [normalizeEmployeeKey(employee.name), employee]),
       );
+      const employeeNameById = new Map(
+        data.employees.map((employee) => [employee.id, employee.name]),
+      );
+      const paidByReservation = new Map<string, number>();
+      for (const payment of data.payments) {
+        paidByReservation.set(
+          payment.reservationId,
+          (paidByReservation.get(payment.reservationId) ?? 0) + payment.amountCents,
+        );
+      }
+
       const createdEmployees: string[] = [];
       const duplicates: ImportCommitResult['duplicates'] = [];
+      const conflicts: ImportCommitResult['conflicts'] = [];
       const now = new Date().toISOString();
       let imported = 0;
+      let updated = 0;
+      let unchanged = 0;
+
+      type SourceEntry = {
+        snapshot: ImportSourceSnapshot;
+        reservation: ReservationRecord;
+        index: number;
+      };
+      const sourceEntries = new Map<string, SourceEntry>();
+      const sourceRowPositions = new Map<string, SourceEntry>();
 
       // O índice de 0001 é (event_id, booking_code): o mesmo código pode existir
       // em eventos diferentes, mas não duas vezes no mesmo evento.
-      const existingBookings = new Set(
-        data.reservations
-          .map((reservation) => {
-            const codes = extractBookingCodes(reservation.bookingCode);
-            const code = codes.length === 1 ? codes[0] : '';
-            return code ? `${reservation.eventId}|${code}` : '';
-          })
-          .filter(Boolean),
-      );
-      const existingNames = new Set(
-        data.reservations.map(
-          (reservation) =>
-            `${reservation.eventId}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
-        ),
-      );
-      const sourceKeys = new Set(
-        data.reservations
-          .filter(
-            (reservation) =>
-              reservation.source === 'import' &&
-              reservation.sourceFile &&
-              reservation.sourceSheet &&
-              reservation.sourceRow !== null,
-          )
-          .map(
-            (reservation) =>
-              `${reservation.eventId}|${reservation.sourceFile}|${reservation.sourceSheet}|${reservation.sourceRow}`,
-          ),
-      );
+      const existingBookings = new Set<string>();
+      const existingNames = new Set<string>();
+
+      for (const [index, reservation] of data.reservations.entries()) {
+        const code = extractBookingCodes(reservation.bookingCode)[0] ?? '';
+        if (code) existingBookings.add(`${reservation.eventId}|${code}`);
+        existingNames.add(
+          `${reservation.eventId}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
+        );
+
+        if (
+          reservation.source !== 'import' ||
+          !reservation.sourceFile ||
+          !reservation.sourceSheet
+        ) {
+          continue;
+        }
+
+        const snapshot = sourceSnapshotFromReservation({
+          ...reservation,
+          employeeName: reservation.employeeId
+            ? employeeNameById.get(reservation.employeeId) ?? ''
+            : '',
+          paidCents: paidByReservation.get(reservation.id) ?? 0,
+        });
+        const entry: SourceEntry = { snapshot, reservation, index };
+
+        if (code) {
+          sourceEntries.set(
+            sourceBookingKey(
+              reservation.eventId,
+              reservation.sourceFile,
+              reservation.sourceSheet,
+              code,
+            ),
+            entry,
+          );
+        }
+        if (reservation.sourceRow !== null) {
+          sourceEntries.set(
+            sourceRowKey(
+              reservation.eventId,
+              reservation.sourceFile,
+              reservation.sourceSheet,
+              reservation.sourceRow,
+              reservation.guestName,
+            ),
+            entry,
+          );
+          sourceRowPositions.set(
+            sourcePositionKey(
+              reservation.eventId,
+              reservation.sourceFile,
+              reservation.sourceSheet,
+              reservation.sourceRow,
+            ),
+            entry,
+          );
+        }
+      }
+
+      const processedReservations = new Set<string>();
 
       for (const row of input.rows) {
         validateCounts(row.adults, row.children, row.courtesy);
-        const sourceKey = `${input.eventId}|${input.fileName}|${row.sheetName}|${row.rowNumber}`;
-        if (sourceKeys.has(sourceKey)) {
-          duplicates.push({
-            rowNumber: row.rowNumber,
-            guestName: row.guestName,
-            reason: 'Linha já importada deste arquivo, aba e linha.',
-          });
-          continue;
-        }
         const codes = extractBookingCodes(row.bookingCode);
         const bookingCode = codes.length === 1 ? codes[0] : '';
-        const bookingKey = bookingCode;
         const scopedBookingKey = bookingCode ? `${input.eventId}|${bookingCode}` : '';
         const nameKey = `${input.eventId}|${normalizeName(row.guestName)}|${row.totalCents}`;
+        const codeKey = bookingCode
+          ? sourceBookingKey(input.eventId, input.fileName, row.sheetName, bookingCode)
+          : '';
+        const rowKey = sourceRowKey(
+          input.eventId,
+          input.fileName,
+          row.sheetName,
+          row.rowNumber,
+          row.guestName,
+        );
+        const positionKey = sourcePositionKey(
+          input.eventId,
+          input.fileName,
+          row.sheetName,
+          row.rowNumber,
+        );
+        const codeEntry = codeKey ? sourceEntries.get(codeKey) : undefined;
+        const rowEntry = sourceEntries.get(rowKey);
+        const positionEntry = sourceRowPositions.get(positionKey);
+        const sourceEntry = codeEntry ?? (bookingCode ? undefined : rowEntry);
+        const employee = row.employeeName
+          ? employeeByName.get(normalizeEmployeeKey(row.employeeName))
+          : undefined;
+
+        if (sourceEntry) {
+          if (processedReservations.has(sourceEntry.reservation.id)) {
+            duplicates.push({
+              rowNumber: row.rowNumber,
+              guestName: row.guestName,
+              reason: 'A mesma reserva de origem foi processada mais de uma vez neste lote.',
+            });
+            continue;
+          }
+          processedReservations.add(sourceEntry.reservation.id);
+
+          const financial = financialConflicts(sourceEntry.snapshot, row);
+          if (financial.length > 0) {
+            conflicts.push({
+              rowNumber: row.rowNumber,
+              guestName: row.guestName,
+              reason: financial.join(' '),
+            });
+            continue;
+          }
+
+          const changes = operationalChanges(
+            sourceEntry.snapshot,
+            row,
+            employee ? { id: employee.id } : null,
+          );
+          if (changes.length === 0) {
+            unchanged += 1;
+            continue;
+          }
+
+          const before = { ...sourceEntry.reservation };
+          const reservation: ReservationRecord = {
+            ...sourceEntry.reservation,
+            guestName: row.guestName.trim(),
+            phone: row.phone.trim(),
+            employeeId: employee?.id ?? sourceEntry.reservation.employeeId,
+            stay: row.stay,
+            adults: row.adults,
+            children: row.children,
+            courtesy: row.courtesy,
+            notes: row.notes.trim(),
+            waitlist: row.waitlist,
+            dataQualityFlags: row.flags,
+            updatedAt: now,
+          };
+          data.reservations[sourceEntry.index] = reservation;
+          existingNames.add(
+            `${reservation.eventId}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
+          );
+          data.auditLogs.push(
+            makeAudit({
+              entityType: 'reservation',
+              entityId: reservation.id,
+              action: 'reserva_atualizada_importacao',
+              actor: actorContext,
+              beforeState: before,
+              afterState: reservation,
+              metadata: {
+                arquivo: input.fileName,
+                linha: row.rowNumber,
+                campos: changes,
+              },
+            }),
+          );
+          updated += 1;
+          continue;
+        }
+
         if (scopedBookingKey && existingBookings.has(scopedBookingKey)) {
           duplicates.push({
             rowNumber: row.rowNumber,
             guestName: row.guestName,
-            reason: `Número de reserva ${bookingKey} já cadastrado.`,
+            reason: `Número de reserva ${bookingCode} já cadastrado em outra reserva.`,
+          });
+          continue;
+        }
+        if (positionEntry) {
+          duplicates.push({
+            rowNumber: row.rowNumber,
+            guestName: row.guestName,
+            reason: `A fila física ${row.rowNumber} já está associada a outra reserva deste arquivo/aba.`,
           });
           continue;
         }
@@ -626,10 +789,6 @@ export class JsonStore implements DataStore {
           });
           continue;
         }
-
-        const employee = row.employeeName
-          ? employeeByName.get(normalizeEmployeeKey(row.employeeName))
-          : undefined;
 
         const reservationId = randomUUID();
         const reservation: ReservationRecord = {
@@ -661,6 +820,7 @@ export class JsonStore implements DataStore {
           createdAt: now,
           updatedAt: now,
         };
+        const reservationIndex = data.reservations.length;
         data.reservations.push(reservation);
         if (row.paidCents !== null && row.paidCents > 0) {
           data.payments.push({
@@ -675,24 +835,47 @@ export class JsonStore implements DataStore {
             createdAt: now,
           });
         }
+
+        const snapshot = sourceSnapshotFromReservation({
+          ...reservation,
+          employeeName: employee?.name ?? '',
+          paidCents: row.paidCents ?? 0,
+        });
+        const entry: SourceEntry = { snapshot, reservation, index: reservationIndex };
+        if (bookingCode) sourceEntries.set(codeKey, entry);
+        sourceEntries.set(rowKey, entry);
+        sourceRowPositions.set(positionKey, entry);
         if (scopedBookingKey) existingBookings.add(scopedBookingKey);
-        sourceKeys.add(sourceKey);
         existingNames.add(nameKey);
+        processedReservations.add(reservation.id);
         imported += 1;
       }
 
+      const skipped = duplicates.length + conflicts.length;
       const batchId = randomUUID();
+      const result: ImportCommitResult = {
+        batchId,
+        imported,
+        updated,
+        unchanged,
+        skipped,
+        createdEmployees,
+        duplicates,
+        conflicts,
+        replayed: false,
+      };
       data.importBatches.unshift({
         id: batchId,
         fileName: input.fileName,
         eventId: input.eventId,
         totalRows: input.rows.length + input.skippedRows,
         importedRows: imported,
-        skippedRows: input.skippedRows + (input.rows.length - imported),
+        skippedRows: input.skippedRows + skipped,
         reviewRows: input.reviewRows,
         errors: input.errors,
         createdByEmployeeId: actorContext.employeeId,
         idempotencyKey: input.idempotencyKey ?? null,
+        result,
         createdAt: now,
       });
       data.auditLogs.push(
@@ -705,10 +888,16 @@ export class JsonStore implements DataStore {
           afterState: {
             fileName: input.fileName,
             imported,
-            skipped: input.rows.length - imported,
+            updated,
+            unchanged,
+            skipped,
             reviewRows: input.reviewRows,
           },
-          metadata: { duplicados: duplicates.length, funcionariosCriados: createdEmployees },
+          metadata: {
+            duplicados: duplicates.length,
+            conflitos: conflicts.length,
+            funcionariosCriados: createdEmployees,
+          },
         }),
       );
       if (input.sync) {
@@ -729,14 +918,7 @@ export class JsonStore implements DataStore {
         );
       }
       await writeData(data);
-      return {
-        batchId,
-        imported,
-        skipped: input.rows.length - imported,
-        createdEmployees,
-        duplicates,
-        replayed: false,
-      };
+      return result;
     });
   }
 }
