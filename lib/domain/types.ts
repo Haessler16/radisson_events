@@ -13,6 +13,23 @@ export type PaymentOrigin = 'manual' | 'imported';
 
 export type ReservationSource = 'manual' | 'import';
 
+/**
+ * Ação calculada para uma linha importada. `unchanged` e `conflict` não são
+ * enviados automaticamente ao backend; existem para diferenciar a revisão.
+ */
+export type ImportRowAction =
+  | 'create'
+  | 'update'
+  | 'unchanged'
+  | 'duplicate'
+  | 'conflict';
+
+export type ImportRowReport = {
+  rowNumber: number;
+  guestName: string;
+  reason: string;
+};
+
 export type EventRecord = {
   id: string;
   slug: string;
@@ -120,6 +137,8 @@ export type ImportBatchRecord = {
   errors: unknown;
   createdByEmployeeId: string | null;
   idempotencyKey?: string | null;
+  /** Resultado completo do lote, usado para replay idempotente. */
+  result?: ImportCommitResult | null;
   createdAt: string;
 };
 
@@ -173,6 +192,8 @@ export type ImportRowPayload = {
   notes: string;
   waitlist: boolean;
   flags: string[];
+  /** Calculado na pré-visualização; não é usado como autoridade no backend. */
+  action?: ImportRowAction;
 };
 
 export type ImportCommitInput = {
@@ -189,9 +210,12 @@ export type ImportCommitInput = {
 export type ImportCommitResult = {
   batchId: string;
   imported: number;
+  updated: number;
+  unchanged: number;
   skipped: number;
   createdEmployees: string[];
-  duplicates: { rowNumber: number; guestName: string; reason: string }[];
+  duplicates: ImportRowReport[];
+  conflicts: ImportRowReport[];
   /** true quando a mesma chave de idempotência já havia sido processada. */
   replayed?: boolean;
 };

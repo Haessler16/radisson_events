@@ -90,9 +90,10 @@ Auditoria e riscos residuais: [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
 
 ### Banco de dados e migrations
 
-Aplique `supabase/migrations/0001`, `0002` e `0003` na ordem. A `0003` cria papéis, a matriz
-de RLS, a auditoria append-only e o rate limiter; contas já existentes são promovidas a
-`admin` para preservar a operação.
+Aplique `supabase/migrations/0001`, `0002`, `0003` e `0004` na ordem. A `0003` cria papéis, a
+matriz de RLS, a auditoria append-only e o rate limiter; contas já existentes são promovidas a
+`admin` para preservar a operação. A `0004` permite atualizar reservas já importadas quando o
+mesmo arquivo/aba é reenviado, preservando totais, saldo legado e pagamentos.
 
 ## Documentação
 

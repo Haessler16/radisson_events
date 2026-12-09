@@ -1,6 +1,20 @@
 import * as XLSX from 'xlsx';
-import type { ImportRowPayload } from '../domain/types.ts';
+import type { ImportRowAction, ImportRowPayload } from '../domain/types.ts';
 import { findEmployeeByImportName } from '../domain/employees.ts';
+import {
+  extractBookingCodes,
+  financialConflicts,
+  normalizeName,
+  normalizeText,
+  operationalChanges,
+  sourceBookingKey,
+  sourcePositionKey,
+  sourceRowKey,
+  sourceSnapshotFromReservation,
+  type ImportSourceSnapshot,
+} from './identity.ts';
+
+export { extractBookingCodes, normalizeName, normalizeText };
 
 /** Limites de segurança aplicados antes/durante o parsing da planilha. */
 export const MAX_IMPORT_FILE_BYTES = 8 * 1024 * 1024;
@@ -41,6 +55,12 @@ export type ExistingImportIndex = {
   bookingCodes: Set<string>;
   nameEventTotals: Set<string>;
   employeeNames: Set<string>;
+
+  /** Reservas importadas anteriormente desde o mesmo evento + arquivo + aba. */
+  sourceBookingCodes: Set<string>;
+  sourceRows: Set<string>;
+  sourceRowPositions: Map<string, ImportSourceSnapshot>;
+  sourceReservations: Map<string, ImportSourceSnapshot>;
 };
 
 export type MoneyCell = {
@@ -63,15 +83,6 @@ const HEADER_LABELS = {
   contact: /(contato|telefone|whatsapp|celular)/,
   employee: /(feita\s*por|funcionario|vendedor|corretor)/,
 };
-
-export function normalizeText(value: unknown): string {
-  return String(value ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 function cellText(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -186,14 +197,6 @@ function resolveColumn(
   return FALLBACK_MAPPING[key] ?? -1;
 }
 
-export function normalizeName(value: string): string {
-  return normalizeText(value).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
-}
-
-export function extractBookingCodes(value: string): string[] {
-  return [...new Set(value.match(/\d{7,}/g) ?? [])];
-}
-
 function severityRank(severity: ImportSeverity): number {
   return { ok: 0, review: 1, duplicate: 2, error: 3 }[severity];
 }
@@ -237,10 +240,22 @@ export function parseImportSheet(
   if (!sheetName) throw new Error('A planilha não possui abas.');
   const sheet = workbook.Sheets[sheetName];
   if (!sheet) throw new Error('Não foi possível ler a primeira aba da planilha.');
+  // `blankrows: true` e um intervalo explícito desde A1 preservam a posição
+  // física do Excel (inclusive linhas vazias no início/entre reservas). O
+  // parser nunca compacta linhas, pois `rowNumber` é usado na identidade.
+  const usedRange = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null;
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     defval: null,
-    blankrows: false,
+    blankrows: true,
+    ...(usedRange
+      ? {
+          range: {
+            s: { r: 0, c: 0 },
+            e: { r: usedRange.e.r, c: usedRange.e.c },
+          },
+        }
+      : {}),
   });
 
   if (rows.length > MAX_IMPORT_ROWS) {
@@ -352,6 +367,7 @@ export function parseImportSheet(
     const flags: string[] = [];
     let severity: ImportSeverity = 'ok';
     let duplicateReason: string | null = null;
+    let action: ImportRowAction = 'create';
 
     if (totalCell.hasText) {
       issues.push({
@@ -481,28 +497,10 @@ export function parseImportSheet(
       severity = worstSeverity(severity, 'review');
     }
 
-    if (bookingCode) {
-      const key = `${eventName}|${bookingCode}`;
-      if (seenBookings.has(key) || existing.bookingCodes.has(key)) {
-        duplicateReason = `Número de reserva ${bookingCode} já existe${
-          existing.bookingCodes.has(key) ? ' no sistema' : ' em outra linha do arquivo'
-        }.`;
-      }
-      seenBookings.add(key);
-    }
-    const nameKey = `${eventName}|${normalizeName(name)}|${totalCell.cents ?? 0}`;
-    if (!duplicateReason && (seenNames.has(nameKey) || existing.nameEventTotals.has(nameKey))) {
-      duplicateReason = `Mesmo nome, evento e valor já existe${
-        existing.nameEventTotals.has(nameKey) ? ' no sistema' : ' em outra linha do arquivo'
-      }.`;
-    }
-    seenNames.add(nameKey);
-    if (duplicateReason) {
-      issues.push({ level: 'warning', message: duplicateReason });
-      flags.push('duplicado');
-      severity = worstSeverity(severity, 'duplicate');
-    }
-
+    // A divergência de preço histórico é derivada dos dados atuais e precisa
+    // entrar em `flags` ANTES da comparação de alterações. Caso contrário, uma
+    // reimportação sem mudanças seria classificada como atualização apenas
+    // porque a flag já está gravada na reserva.
     if (
       totalCell.cents !== null &&
       totalCell.cents > 0 &&
@@ -522,7 +520,121 @@ export function parseImportSheet(
       }
     }
 
+    // Identidade de origem: código dentro do mesmo evento/arquivo/aba é a
+    // chave preferida; sem código, usa-se a fila física + nome normalizado.
+    // A fila física isolada serve apenas para bloquear reutilização indevida.
+    const bookingKey = bookingCode
+      ? sourceBookingKey(eventName, fileName, sheetName, bookingCode)
+      : '';
+    const rowKey = sourceRowKey(eventName, fileName, sheetName, rowNumber, name);
+    const positionKey = sourcePositionKey(eventName, fileName, sheetName, rowNumber);
+    const codeMatch = bookingKey
+      ? existing.sourceReservations.get(bookingKey)
+      : undefined;
+    const rowMatch = existing.sourceReservations.get(rowKey);
+    const positionMatch = existing.sourceRowPositions.get(positionKey);
+    let sourceMatch = codeMatch ?? (bookingCode ? undefined : rowMatch);
+    let sourceConflictReason = '';
+
+    if (bookingCode && codeMatch && rowMatch && codeMatch !== rowMatch) {
+      sourceConflictReason =
+        'A fila física e o código de reserva apontam para reservas diferentes. Revise manualmente antes de importar.';
+    }
+
+    if (bookingCode) {
+      const key = `${eventName}|${bookingCode}`;
+      if (seenBookings.has(key) || (!sourceMatch && existing.bookingCodes.has(key))) {
+        duplicateReason = `Número de reserva ${bookingCode} já existe${
+          existing.bookingCodes.has(key) ? ' no sistema' : ' em outra linha do arquivo'
+        }.`;
+      }
+      seenBookings.add(key);
+    }
+    const nameKey = `${eventName}|${normalizeName(name)}|${totalCell.cents ?? 0}`;
+    if (!duplicateReason && (seenNames.has(nameKey) || (!sourceMatch && existing.nameEventTotals.has(nameKey)))) {
+      duplicateReason = `Mesmo nome, evento e valor já existe${
+        existing.nameEventTotals.has(nameKey) ? ' no sistema' : ' em outra linha do arquivo'
+      }.`;
+    }
+    seenNames.add(nameKey);
+    if (!duplicateReason && !sourceMatch && positionMatch) {
+      duplicateReason = `A fila física ${rowNumber} já está associada a outra reserva deste arquivo/aba.`;
+    }
+    if (duplicateReason) {
+      issues.push({ level: 'warning', message: duplicateReason });
+      flags.push('duplicado');
+      severity = worstSeverity(severity, 'duplicate');
+    }
+
+    if (sourceConflictReason) {
+      issues.push({ level: 'warning', message: sourceConflictReason });
+      flags.push('conflito_origem');
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (sourceMatch && !duplicateReason) {
+      const financial = financialConflicts(sourceMatch, {
+        guestName: name,
+        phone,
+        stay,
+        adults,
+        children,
+        courtesy,
+        totalCents: totalCell.cents ?? 0,
+        paidCents: paidCell.cents,
+        legacyDueCents,
+        notes,
+        waitlist: waitlistMode,
+        flags,
+      });
+      for (const conflict of financial) {
+        issues.push({ level: 'warning', message: conflict });
+        flags.push('conflito_financeiro');
+        severity = worstSeverity(severity, 'review');
+      }
+      if (financial.length > 0) {
+        sourceConflictReason = financial.join(' ');
+      }
+    }
+
+    if (sourceConflictReason) {
+      action = 'conflict';
+    } else if (duplicateReason) {
+      action = 'duplicate';
+    } else if (sourceMatch) {
+      const changes = operationalChanges(
+        sourceMatch,
+        {
+          guestName: name,
+          phone,
+          stay,
+          adults,
+          children,
+          courtesy,
+          totalCents: totalCell.cents ?? 0,
+          paidCents: paidCell.cents,
+          legacyDueCents,
+          notes,
+          waitlist: waitlistMode,
+          flags,
+        },
+        matchedEmployee ? { name: matchedEmployee.name } : null,
+      );
+      if (changes.length === 0) {
+        action = 'unchanged';
+        issues.push({
+          level: 'info',
+          message: 'Sem alterações em relação à reserva já importada deste arquivo/aba.',
+        });
+      } else {
+        action = 'update';
+      }
+    } else {
+      action = 'create';
+    }
+
     const hasBlockingError = severity === 'error';
+    const selectable = action === 'create' || action === 'update';
     previewRows.push({
       key: `${fileName}-${rowNumber}`,
       rowNumber,
@@ -541,9 +653,10 @@ export function parseImportSheet(
       notes,
       waitlist: waitlistMode,
       flags,
+      action,
       issues,
       severity,
-      selected: !hasBlockingError && severity !== 'duplicate',
+      selected: !hasBlockingError && selectable,
       duplicateReason,
       rawTotal: totalCell.raw,
       rawPaid: paidCell.raw,
@@ -568,25 +681,102 @@ export function parseImportSheet(
 }
 
 export function buildExistingImportIndex(
-  reservations: { bookingCode: string; guestName: string; eventName: string; totalCents: number }[],
+  reservations: {
+    id?: string;
+    bookingCode: string;
+    guestName: string;
+    eventName: string;
+    totalCents: number;
+    phone?: string | null;
+    employeeName?: string | null;
+    employeeId?: string | null;
+    stay?: boolean;
+    adults?: number | null;
+    children?: number | null;
+    courtesy?: number | null;
+    paidCents?: number | null;
+    legacyDueCents?: number | null;
+    notes?: string | null;
+    waitlist?: boolean;
+    dataQualityFlags?: string[] | null;
+    sourceFile?: string | null;
+    sourceSheet?: string | null;
+    sourceRow?: number | null;
+    source?: string;
+  }[],
   employees: { name: string }[],
 ): ExistingImportIndex {
   const index: ExistingImportIndex = {
     bookingCodes: new Set(),
     nameEventTotals: new Set(),
     employeeNames: new Set(employees.map((employee) => employee.name)),
+    sourceBookingCodes: new Set(),
+    sourceRows: new Set(),
+    sourceRowPositions: new Map(),
+    sourceReservations: new Map(),
   };
+
   for (const reservation of reservations) {
     const booking = extractBookingCodes(reservation.bookingCode)[0] ?? '';
     if (booking) index.bookingCodes.add(`${reservation.eventName}|${booking}`);
     index.nameEventTotals.add(
       `${reservation.eventName}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
     );
+
+    if (
+      reservation.source !== 'import' ||
+      !reservation.sourceFile ||
+      !reservation.sourceSheet
+    ) {
+      continue;
+    }
+
+    const snapshot = sourceSnapshotFromReservation({
+      ...reservation,
+      sourceFile: reservation.sourceFile,
+      sourceSheet: reservation.sourceSheet,
+    });
+
+    if (booking) {
+      const key = sourceBookingKey(
+        reservation.eventName,
+        reservation.sourceFile,
+        reservation.sourceSheet,
+        booking,
+      );
+      index.sourceBookingCodes.add(key);
+      index.sourceReservations.set(key, snapshot);
+    }
+
+    if (reservation.sourceRow !== null && reservation.sourceRow !== undefined) {
+      const rowKey = sourceRowKey(
+        reservation.eventName,
+        reservation.sourceFile,
+        reservation.sourceSheet,
+        reservation.sourceRow,
+        reservation.guestName,
+      );
+      index.sourceRows.add(rowKey);
+      index.sourceReservations.set(rowKey, snapshot);
+      index.sourceRowPositions.set(
+        sourcePositionKey(
+          reservation.eventName,
+          reservation.sourceFile,
+          reservation.sourceSheet,
+          reservation.sourceRow,
+        ),
+        snapshot,
+      );
+    }
   }
+
   return index;
 }
 
 export function previewSummary(rows: ImportPreviewRow[]) {
+  const countAction = (action: ImportRowAction) =>
+    rows.filter((row) => row.action === action).length;
+
   return {
     total: rows.length,
     selected: rows.filter((row) => row.selected).length,
@@ -594,5 +784,9 @@ export function previewSummary(rows: ImportPreviewRow[]) {
     review: rows.filter((row) => row.severity === 'review').length,
     duplicate: rows.filter((row) => row.severity === 'duplicate').length,
     error: rows.filter((row) => row.severity === 'error').length,
+    create: countAction('create'),
+    update: countAction('update'),
+    unchanged: countAction('unchanged'),
+    conflict: countAction('conflict'),
   };
 }
