@@ -593,6 +593,35 @@ export class SupabaseStore implements DataStore {
         p_idempotency_key: input.idempotencyKey,
         p_request_id: actorContext.requestId ?? null,
       });
+
+      // A sincronização registra o hash do arquivo em auditoria. O lote já foi
+      // confirmado de forma atômica; uma falha neste registro complementar não
+      // pode transformar uma importação concluída em erro para o cliente.
+      if (input.sync) {
+        try {
+          await this.audit(
+            makeAudit({
+              entityType: 'import_batch',
+              entityId: result.batch_id,
+              action: 'importacao_sincronizada',
+              actor: actorContext,
+              beforeState: null,
+              afterState: {
+                fileName: input.fileName,
+                imported: result.imported,
+                preserved: input.skippedRows,
+              },
+              metadata: {
+                origem: 'navegador',
+                fileHash: input.sync.fileHash,
+                sizeBytes: input.sync.sizeBytes,
+              },
+            }),
+          );
+        } catch (auditError) {
+          console.error('[import] auditoria de sincronização não registrada', { auditError });
+        }
+      }
       return {
         batchId: result.batch_id,
         imported: result.imported,

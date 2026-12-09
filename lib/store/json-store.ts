@@ -711,6 +711,23 @@ export class JsonStore implements DataStore {
           metadata: { duplicados: duplicates.length, funcionariosCriados: createdEmployees },
         }),
       );
+      if (input.sync) {
+        data.auditLogs.push(
+          makeAudit({
+            entityType: 'import_batch',
+            entityId: batchId,
+            action: 'importacao_sincronizada',
+            actor: actorContext,
+            beforeState: null,
+            afterState: { fileName: input.fileName, imported, preserved: input.skippedRows },
+            metadata: {
+              origem: 'navegador',
+              fileHash: input.sync.fileHash,
+              sizeBytes: input.sync.sizeBytes,
+            },
+          }),
+        );
+      }
       await writeData(data);
       return {
         batchId,

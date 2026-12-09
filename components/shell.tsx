@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CalendarDays,
+  FolderSync,
   History,
   LayoutDashboard,
   LogOut,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from './app-provider';
+import { useSync } from './sync/sync-provider';
 import { ThemeToggle } from './ui/theme-toggle';
 
 const NAV = [
@@ -24,6 +27,7 @@ const NAV = [
   { href: '/informacoes', label: 'Informações', icon: BookOpen },
   { href: '/funcionarios', label: 'Funcionários', icon: Users },
   { href: '/importar', label: 'Importar planilha', icon: Upload },
+  { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync },
   { href: '/auditoria', label: 'Auditoria', icon: History },
 ];
 
@@ -37,6 +41,10 @@ export function Sidebar({ children }: { children: ReactNode }) {
     useApp();
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { files } = useSync();
+  // Revisão pendente precisa ser visível fora da tela de sincronização.
+  const pendingReview = files.filter((file) => file.status === 'review').length;
+  const reviewLabel = `${pendingReview} planilha${pendingReview === 1 ? '' : 's'} em revisão`;
 
   const nav = (
     <>
@@ -61,6 +69,18 @@ export function Sidebar({ children }: { children: ReactNode }) {
             >
               <Icon size={17} />
               {item.label}
+              {item.href === '/sincronizacao' && pendingReview > 0 && (
+                <>
+                  <span
+                    className="pill ml-auto bg-amber-50 text-amber-800 border border-amber-200"
+                    aria-hidden="true"
+                    title={reviewLabel}
+                  >
+                    {pendingReview}
+                  </span>
+                  <span className="sr-only">{reviewLabel}</span>
+                </>
+              )}
             </Link>
           );
         })}
@@ -132,6 +152,15 @@ export function Sidebar({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
+            {pendingReview > 0 && (
+              <Link
+                href="/sincronizacao"
+                className="hidden md:inline-flex pill gap-1.5 bg-amber-50 text-amber-800 border border-amber-200"
+                title={`${reviewLabel} — abrir sincronização`}
+              >
+                <AlertTriangle size={12} /> {reviewLabel}
+              </Link>
+            )}
             {session?.demoMode && (
               <span className="hidden md:inline-flex pill bg-amber-50 text-amber-800 border border-amber-200">
                 Modo demonstração

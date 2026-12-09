@@ -20,6 +20,7 @@ const ACTION_LABELS: Record<string, string> = {
   funcionario_atualizado: 'Funcionário atualizado',
   informacoes_atualizadas: 'Informações atualizadas',
   importacao_confirmada: 'Importação confirmada',
+  importacao_sincronizada: 'Importação sincronizada',
 };
 
 const ENTITY_LABELS: Record<string, string> = {

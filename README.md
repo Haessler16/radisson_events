@@ -56,6 +56,9 @@ usar a importação de planilhas.
 - Cadastro, edição, cancelamento e lista de espera de reservas.
 - Registro e exclusão de pagamentos, com histórico auditável.
 - Importação de planilhas com pré-visualização, detecção de duplicidades e relatório.
+- Sincronização automática das planilhas de Natal e Réveillon a partir da pasta local do OneDrive
+  (Chrome/Edge, verificada ao abrir o painel e ao voltar para a aba, com hash SHA-256 e
+  preservação de reservas existentes).
 - Cadastro de funcionários responsáveis.
 - Central de informações e trilha de auditoria.
 
@@ -97,6 +100,8 @@ de RLS, a auditoria append-only e o rate limiter; contas já existentes são pro
 ## Documentação
 
 Detalhes do processo de importação: [`docs/RELATORIO_IMPORTACAO.md`](docs/RELATORIO_IMPORTACAO.md).
+Sincronização automática (configuração, limitações e checklist no Windows/OneDrive):
+[`docs/SINCRONIZACAO_EXCEL.md`](docs/SINCRONIZACAO_EXCEL.md).
 
 ### Variáveis de ambiente
 

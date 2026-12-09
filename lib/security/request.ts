@@ -65,6 +65,26 @@ export async function readBodyWithLimit(
   return text;
 }
 
+/**
+ * Lê o corpo bruto (upload de planilha) com limite explícito de bytes.
+ * Diferente de `readBodyWithLimit`, não decodifica texto: binário é preservado.
+ */
+export async function readBytesWithLimit(
+  request: Request,
+  maxBytes = DEFAULT_MAX_BODY_BYTES,
+  tooLargeMessage = 'Arquivo muito grande.',
+): Promise<Uint8Array<ArrayBuffer>> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new AppError(tooLargeMessage, 413);
+  }
+  const buffer = await request.arrayBuffer();
+  if (buffer.byteLength > maxBytes) {
+    throw new AppError(tooLargeMessage, 413);
+  }
+  return new Uint8Array(buffer);
+}
+
 export function assertPlainObject(value: unknown): asserts value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new AppError('Corpo da requisição inválido: envie um objeto JSON.', 400);

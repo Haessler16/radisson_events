@@ -175,6 +175,12 @@ export type ImportRowPayload = {
   flags: string[];
 };
 
+export type ImportSyncMetadata = {
+  /** SHA-256 do arquivo, calculado no servidor. */
+  fileHash: string;
+  sizeBytes: number;
+};
+
 export type ImportCommitInput = {
   fileName: string;
   eventId: string;
@@ -184,6 +190,8 @@ export type ImportCommitInput = {
   skippedRows: number;
   reviewRows: number;
   errors: string[];
+  /** Presente apenas na sincronização automática (rastreabilidade do arquivo). */
+  sync?: ImportSyncMetadata;
 };
 
 export type ImportCommitResult = {
