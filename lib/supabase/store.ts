@@ -2,12 +2,16 @@ import { randomUUID } from 'node:crypto';
 import type {
   Actor,
   EmployeeRecord,
+  EventMetricSnapshotRecord,
+  EventTypeRecord,
   ImportCommitInput,
   ImportCommitResult,
   InfoBlockRecord,
+  LegacyFinancialRecord,
   PaymentRecord,
   ReservationRecord,
 } from '../domain/types.ts';
+import { computeEditionMetrics } from '../domain/analytics.ts';
 import { buildSnapshot, type StoreData } from '../store/seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from '../store/audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
@@ -30,8 +34,12 @@ import {
   toAuditLog,
   toEmployee,
   toEvent,
+  toEventType,
   toImportBatch,
   toInfoBlock,
+  toLegacyFinancial,
+  toMetricSnapshot,
+  metricSnapshotToRow,
   toPayment,
   toReservation,
 } from './mappers.ts';
@@ -44,6 +52,20 @@ function normalizeName(name: string): string {
     .trim();
 }
 
+/**
+ * Tabelas opcionais ausentes já foram avisadas nesta instância do servidor.
+ * Evita repetir o mesmo aviso a cada requisição enquanto a migration não é
+ * aplicada.
+ */
+const warnedMissingOptionalTables = new Set<string>();
+
+/**
+ * Ambientes sem a migration 0008 ainda não têm `is_current_period`. Nesse caso
+ * usamos exatamente a regra do backfill (somente `open` é atual) e avisamos no
+ * log. Depois da migration, a flag persistida é a única fonte de verdade.
+ */
+let warnedMissingCurrentPeriod = false;
+
 function validateCounts(adults: number, children: number, courtesy: number): void {
   for (const value of [adults, children, courtesy]) {
     if (!Number.isInteger(value) || value < 0) {
@@ -55,6 +77,35 @@ function validateCounts(adults: number, children: number, courtesy: number): voi
 function validateOverride(status: string | null, reason: string | null): void {
   if (status && (!reason || reason.trim().length < 5)) {
     throw new AppError('Ajuste manual de status exige um motivo auditável.', 422);
+  }
+}
+
+function assertEventAcceptsNewReservation(event: { status?: string }): void {
+  const status = event.status ?? 'open';
+  if (status === 'closed') {
+    throw new AppError('A edição está encerrada e não aceita novas reservas.', 422);
+  }
+  if (status === 'archived') {
+    throw new AppError('A edição está arquivada e não aceita novas reservas.', 422);
+  }
+}
+
+function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
+  const status = event.status ?? 'open';
+  if (status === 'closed') {
+    throw new AppError('A edição está encerrada e não aceita importações.', 422);
+  }
+  if (status === 'archived' && !historical) {
+    throw new AppError(
+      'A edição está arquivada. Marque a importação como histórica para continuar.',
+      422,
+    );
+  }
+  if (status !== 'archived' && historical) {
+    throw new AppError(
+      'Importação histórica só é permitida em edição arquivada. Desmarque a opção ou escolha a edição histórica correta.',
+      422,
+    );
   }
 }
 
@@ -83,9 +134,32 @@ export class SupabaseStore implements DataStore {
           'select=*&order=created_at.desc&limit=100',
         ),
       ]);
+    const hasCurrentPeriodColumn = events.some((row) => 'is_current_period' in row);
+    if (!hasCurrentPeriodColumn && events.length > 0 && !warnedMissingCurrentPeriod) {
+      warnedMissingCurrentPeriod = true;
+      console.warn(
+        '[supabase] coluna events.is_current_period ausente. Aplique a migration 0008; até lá, só edições "open" contam como período atual.',
+      );
+    }
     return {
-      version: 1,
-      events: events.map(toEvent),
+      version: 2,
+      events: events.map((row) => {
+        const event = toEvent(row);
+        return hasCurrentPeriodColumn
+          ? event
+          : { ...event, isCurrentPeriod: (event.status ?? 'open') === 'open' };
+      }),
+      eventTypes: await this.selectOptional('event_types', 'select=*&order=name.asc', toEventType),
+      legacyFinancials: await this.selectOptional(
+        'reservation_legacy_financials',
+        'select=*',
+        toLegacyFinancial,
+      ),
+      metricSnapshots: await this.selectOptional(
+        'event_metric_snapshots',
+        'select=*&order=snapshot_date.asc',
+        toMetricSnapshot,
+      ),
       employees: employees.map(toEmployee),
       reservations: reservations.map(toReservation),
       payments: payments.map(toPayment),
@@ -99,6 +173,39 @@ export class SupabaseStore implements DataStore {
   async snapshot() {
     const data = await this.loadData();
     return buildSnapshot(data);
+  }
+
+  /**
+   * Tabelas da migration 0005 podem ainda não estar aplicadas em um ambiente.
+   * Nesse caso a aplicação continua funcionando com listas vazias, sem esconder
+   * o problema: a ausência só afeta análise histórica e snapshots.
+   *
+   * Apenas 404 (tabela ausente) é degradado para lista vazia e avisado uma vez.
+   * Falhas de conexão ou de permissão sobem como erro controlado: devolver []
+   * esconderia um banco inacessível e misturaria "sem dados" com "sem conexão".
+   */
+  private async selectOptional<T>(
+    table: string,
+    query: string,
+    mapper: (row: Record<string, unknown>) => T,
+  ): Promise<T[]> {
+    try {
+      const rows = await this.rest.select<Record<string, unknown>>(table, query, {
+        quiet: true,
+      });
+      return rows.map(mapper);
+    } catch (error) {
+      if (error instanceof AppError && error.status === 404) {
+        if (!warnedMissingOptionalTables.has(table)) {
+          warnedMissingOptionalTables.add(table);
+          console.warn(
+            `[supabase] tabela opcional ausente: ${table}. Aplique as migrations 0005–0007 para habilitar análise histórica e snapshots.`,
+          );
+        }
+        return [];
+      }
+      throw error;
+    }
   }
 
   private async event(eventId: string) {
@@ -161,6 +268,7 @@ export class SupabaseStore implements DataStore {
     validateCounts(input.adults, input.children, input.courtesy);
     validateOverride(input.statusOverride, input.statusOverrideReason);
     const event = await this.event(input.eventId);
+    assertEventAcceptsNewReservation(event);
     const owner = await this.employee(input.employeeId);
     if (!owner.active) {
       throw new AppError(
@@ -250,6 +358,9 @@ export class SupabaseStore implements DataStore {
     validateOverride(input.statusOverride, input.statusOverrideReason);
     const before = await this.reservation(id);
     const event = await this.event(input.eventId);
+    if (event.id !== before.eventId) {
+      assertEventAcceptsNewReservation(event);
+    }
     const owner = await this.employee(input.employeeId);
     if (!owner.active) {
       throw new AppError(
@@ -432,6 +543,72 @@ export class SupabaseStore implements DataStore {
     );
   }
 
+  async setCurrentPeriod(eventIds: string[], actor: Actor): Promise<{ eventIds: string[] }> {
+    const unique = [...new Set(eventIds)];
+    if (unique.length === 0) {
+      throw new AppError('Selecione ao menos uma edição para o período atual.', 422);
+    }
+    if (unique.length > 50) {
+      throw new AppError('Selecione no máximo 50 edições para o período atual.', 422);
+    }
+
+    const rows = await this.rest.select<Record<string, unknown>>(
+      'events',
+      'select=*&order=created_at.asc',
+    );
+    if (rows[0] && !('is_current_period' in rows[0])) {
+      throw new AppError(
+        'O banco ainda não tem a coluna de período atual. Aplique a migration 0008 antes de alterar a temporada.',
+        422,
+      );
+    }
+
+    const events = rows.map(toEvent);
+    const byId = new Map(events.map((event) => [event.id, event]));
+    const selected = unique.map((id) => {
+      const event = byId.get(id);
+      if (!event) throw new AppError('Evento não encontrado.', 404);
+      return event;
+    });
+    for (const event of selected) {
+      const status = event.status ?? 'open';
+      if (status === 'archived' || status === 'closed') {
+        throw new AppError(
+          `A edição ${event.name} está ${status === 'archived' ? 'arquivada' : 'encerrada'} e não pode fazer parte do período atual.`,
+          422,
+        );
+      }
+    }
+
+    const selectedIds = new Set(unique);
+    const before = events.filter((event) => event.isCurrentPeriod).map((event) => event.id);
+    const changed = events.filter(
+      (event) => Boolean(event.isCurrentPeriod) !== selectedIds.has(event.id),
+    );
+    for (const event of changed) {
+      await this.rest.update('events', `id=${eq(event.id)}`, {
+        is_current_period: selectedIds.has(event.id),
+      });
+    }
+
+    if (changed.length > 0) {
+      const actorContext = await this.actorContext(actor);
+      await this.audit(
+        makeAudit({
+          entityType: 'event_period',
+          entityId: 'current',
+          action: 'periodo_atual_alterado',
+          actor: actorContext,
+          beforeState: { eventIds: before },
+          afterState: { eventIds: unique },
+          metadata: { edicoes: selected.map((event) => event.name) },
+        }),
+      );
+    }
+
+    return { eventIds: unique };
+  }
+
   async createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }> {
     const actorContext = await this.actorContext(actor);
     const trimmed = name.trim();
@@ -542,8 +719,90 @@ export class SupabaseStore implements DataStore {
     return updated;
   }
 
+  async captureSnapshots(actor: Actor): Promise<{ captured: number; date: string }> {
+    const data = await this.loadData();
+    const actorContext = await this.actorContext(actor);
+    const date = todayIsoDate();
+    const now = new Date().toISOString();
+    const rows: EventMetricSnapshotRecord[] = [];
+
+    for (const event of data.events) {
+      // Edições arquivadas já têm resultado final: não fabricar "evolução".
+      if (event.status === 'archived') continue;
+      const metrics = computeEditionMetrics({
+        event,
+        reservations: data.reservations,
+        payments: data.payments,
+        legacyFinancials: data.legacyFinancials,
+        snapshots: data.metricSnapshots,
+      });
+      rows.push({
+        id: randomUUID(),
+        eventId: event.id,
+        snapshotDate: date,
+        reservationsCount: metrics.reservations,
+        adultsCount: metrics.adults,
+        childrenCount: metrics.children,
+        courtesyCount: metrics.courtesy,
+        guestsCount: metrics.guests,
+        soldCents: metrics.soldCents,
+        receivedCents: metrics.receivedCents,
+        pendingCents: metrics.pendingCents,
+        financialQuality: metrics.financialQuality,
+        createdAt: now,
+      });
+    }
+
+    if (rows.length > 0) {
+      try {
+        // Escrita somente via RPC SECURITY DEFINER executável por service_role.
+        // A tabela é somente-leitura para o cliente autenticado (migration 0007).
+        const payload = rows.map((row) => {
+          const mapped = metricSnapshotToRow(row);
+          return {
+            event_id: mapped.event_id,
+            reservations_count: mapped.reservations_count,
+            adults_count: mapped.adults_count,
+            children_count: mapped.children_count,
+            courtesy_count: mapped.courtesy_count,
+            guests_count: mapped.guests_count,
+            sold_cents: mapped.sold_cents,
+            received_cents: mapped.received_cents,
+            pending_cents: mapped.pending_cents,
+            financial_quality: mapped.financial_quality,
+          };
+        });
+        await this.rest.rpc<number>('capture_event_metric_snapshots', {
+          p_date: date,
+          p_rows: payload,
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.status === 404) {
+          throw new AppError(
+            'Os snapshots de métricas requerem a migration 0007 aplicada no Supabase.',
+            503,
+          );
+        }
+        throw error;
+      }
+    }
+
+    await this.audit(
+      makeAudit({
+        entityType: 'event_metric_snapshot',
+        entityId: date,
+        action: 'snapshots_capturados',
+        actor: actorContext,
+        beforeState: null,
+        afterState: { data: date, capturados: rows.length },
+      }),
+    );
+    return { captured: rows.length, date };
+  }
+
   async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
-    await this.event(input.eventId);
+    const event = await this.event(input.eventId);
+    assertEventAcceptsImport(event, input.isHistoricalImport === true);
     const actorContext = await this.actorContext(actor);
     const employeeRows = await this.rest.select<Record<string, unknown>>('employees', 'select=*');
     const employees = employeeRows.map(toEmployee);
@@ -570,11 +829,12 @@ export class SupabaseStore implements DataStore {
         paid_cents: row.paidCents,
         waitlist: row.waitlist,
         flags: row.flags,
+        source_raw: row.sourceRaw ?? null,
       };
     });
 
-    // Caminho atômico: reservas, pagamentos, lote e auditoria na mesma transação.
-    // Requer as migrations 0002–0004 aplicadas no projeto Supabase.
+    // Caminho atômico: reservas, valores legados, lote e auditoria na mesma
+    // transação. Requer as migrations 0002–0007 aplicadas no projeto Supabase.
     try {
       const result = await this.rest.rpc<{
         batch_id: string;
@@ -596,6 +856,7 @@ export class SupabaseStore implements DataStore {
         p_actor_user_id: actorContext.userId ?? null,
         p_idempotency_key: input.idempotencyKey,
         p_request_id: actorContext.requestId ?? null,
+        p_is_historical: input.isHistoricalImport === true,
       });
 
       // A sincronização registra o hash do arquivo em auditoria. O lote já foi
@@ -646,7 +907,7 @@ export class SupabaseStore implements DataStore {
           /could not find the function|schema cache|function public\./i.test(error.message));
       if (missingFunction) {
         throw new AppError(
-          'A importação em lote requer as migrations 0002–0004 aplicadas no Supabase (função import_reservations_batch).',
+          'A importação em lote requer as migrations 0002–0007 aplicadas no Supabase (função import_reservations_batch de 11 argumentos).',
           503,
         );
       }

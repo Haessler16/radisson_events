@@ -13,11 +13,31 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
   try {
     const store = new JsonStore();
     const seed = await store.snapshot();
-    assert.equal(seed.events.length, 2);
+    // Duas edições atuais + duas edições históricas (sem reservas inventadas).
+    assert.equal(seed.events.length, 4);
+    assert.deepEqual(
+      seed.events
+        .filter((event) => event.status === 'archived')
+        .map((event) => `${event.name} ${event.editionYear}`)
+        .sort(),
+      ['Natal 2025', 'Réveillon 2025'],
+    );
+    assert.equal(
+      seed.events.reduce(
+        (total, event) =>
+          total + seed.reservations.filter((item) => item.eventId === event.id).length,
+        0,
+      ),
+      seed.reservations.length,
+    );
     assert.ok(seed.reservations.length >= 6);
 
     const natal = seed.events.find((event) => event.name === 'Natal');
     assert.ok(natal);
+    // Importação histórica só é permitida em edição arquivada.
+    const natal2025 = seed.events.find((event) => event.slug === 'natal-2025');
+    assert.ok(natal2025);
+    assert.equal(natal2025.status, 'archived');
 
     const created = await store.createReservation(
       {
@@ -99,7 +119,8 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
     const importResult = await store.commitImport(
       {
         fileName: 'historico.xlsx',
-        eventId: natal.id,
+        eventId: natal2025.id,
+        isHistoricalImport: true,
         skippedRows: 1,
         reviewRows: 1,
         errors: [],
@@ -135,14 +156,34 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
     assert.equal(imported.totalCents, 234312);
     assert.equal(imported.isHistorical, true);
     assert.equal(imported.sourceFile, 'historico.xlsx');
-    assert.equal(imported.balanceCents, 117156);
+    // A planilha não fabrica pagamento: o agregado pago fica no registro legado.
+    assert.equal(imported.paidCents, 0);
+    assert.equal(imported.balanceCents, 234312);
+
+    const legacyFinancial = (await store.snapshot()).legacyFinancials.find(
+      (record) => record.reservationId === imported.id,
+    );
+    assert.ok(legacyFinancial);
+    assert.equal(legacyFinancial.totalCents, 234312);
+    assert.equal(legacyFinancial.paidCents, 117156);
+    assert.equal(legacyFinancial.dueCents, 117156);
+    assert.equal(legacyFinancial.quality, 'complete');
+    assert.equal(legacyFinancial.sourceFile, 'historico.xlsx');
+    assert.equal(legacyFinancial.sourceRow, 9);
+    assert.equal(
+      (await store.snapshot()).payments.filter(
+        (payment) => payment.reservationId === imported.id,
+      ).length,
+      0,
+    );
 
     // Mesma origem com campos operacionais alterados vira atualização, não
     // duplicidade. O pagamento e os valores financeiros não podem mudar.
     const updatedImport = await store.commitImport(
       {
         fileName: 'historico.xlsx',
-        eventId: natal.id,
+        eventId: natal2025.id,
+        isHistoricalImport: true,
         skippedRows: 0,
         reviewRows: 0,
         errors: [],
@@ -179,7 +220,13 @@ test('fluxo JSON: criação, pagamentos, evento, cancelamento e importação', a
     );
     assert.equal(updatedReservation?.phone, '(41) 99999-0000');
     assert.equal(updatedReservation?.notes, '');
-    assert.equal(updatedReservation?.paidCents, 117156);
+    assert.equal(updatedReservation?.paidCents, 0);
+    assert.equal(
+      (await store.snapshot()).legacyFinancials.find(
+        (record) => record.reservationId === imported.id,
+      )?.paidCents,
+      117156,
+    );
 
     const audit = await store.snapshot();
     assert.ok(audit.auditLogs.some((log) => log.action === 'importacao_confirmada'));

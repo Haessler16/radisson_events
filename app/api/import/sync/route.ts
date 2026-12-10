@@ -3,7 +3,7 @@ import {
   buildExistingImportIndex,
   detectEventName,
   parseImportSheet,
-  type ImportPreviewRow,
+  toImportRowPayload,
 } from '@/lib/import/parse';
 import {
   hasXlsxSignature,
@@ -37,27 +37,6 @@ function decodeFileName(raw: string): string {
   } catch {
     throw new AppError('Nome de arquivo inválido.', 422);
   }
-}
-
-function toImportRowPayload(row: ImportPreviewRow) {
-  return {
-    rowNumber: row.rowNumber,
-    sheetName: row.sheetName,
-    guestName: row.guestName,
-    phone: row.phone,
-    bookingCode: row.bookingCode,
-    employeeName: row.employeeName,
-    stay: row.stay,
-    adults: row.adults,
-    children: row.children,
-    courtesy: row.courtesy,
-    totalCents: row.totalCents,
-    paidCents: row.paidCents,
-    legacyDueCents: row.legacyDueCents,
-    notes: row.notes,
-    waitlist: row.waitlist,
-    flags: row.flags,
-  };
 }
 
 function planRows(rows: SyncPlanRowRef[]) {
@@ -131,15 +110,29 @@ export async function POST(request: Request) {
           422,
         );
       }
+      // O status da edição é lido do servidor, não do navegador. A sincronização
+      // em edição arquivada usa o fluxo histórico explícito; `closed` é barrado
+      // pelo commitImport.
+      const isHistoricalImport = event.status === 'archived';
 
-      const index = buildExistingImportIndex(snapshot.reservations, snapshot.employees);
+      const index = buildExistingImportIndex(
+        snapshot.reservations,
+        snapshot.employees,
+        snapshot.legacyFinancials,
+      );
       let preview;
       try {
         const buffer = bytes.buffer.slice(
           bytes.byteOffset,
           bytes.byteOffset + bytes.byteLength,
         ) as ArrayBuffer;
-        preview = parseImportSheet(buffer, fileName, index, { eventName });
+        preview = parseImportSheet(buffer, fileName, index, {
+          eventName: event.name,
+          eventId: event.id,
+          adultPriceCents: event.adultPriceCents,
+          childPriceCents: event.childPriceCents,
+          isHistoricalImport,
+        });
       } catch (parseError) {
         throw new AppError(
           parseError instanceof Error
@@ -206,6 +199,7 @@ export async function POST(request: Request) {
       const payload = importCommitSchema.parse({
         fileName,
         eventId,
+        isHistoricalImport,
         idempotencyKey: await syncIdempotencyKey(eventId, fileName, fileHash),
         rows: plan.rows.map(toImportRowPayload),
         skippedRows: plan.skippedInsideFile + plan.preserved.length + plan.duplicates.length,

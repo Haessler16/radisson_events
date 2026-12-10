@@ -2,20 +2,26 @@ import type {
   AuditLogRecord,
   DataSnapshot,
   EmployeeRecord,
+  EventMetricSnapshotRecord,
   EventRecord,
+  EventTypeRecord,
   ImportBatchRecord,
   InfoBlockRecord,
+  LegacyFinancialRecord,
   PaymentRecord,
   ReservationRecord,
   ReservationView,
 } from '../domain/types.ts';
 import { buildReservationView, sortReservationsNewestFirst } from '../domain/pricing.ts';
 
-export const STORE_SCHEMA_VERSION = 1;
+export const STORE_SCHEMA_VERSION = 2;
 
 export type StoreData = {
   version: number;
   events: EventRecord[];
+  eventTypes: EventTypeRecord[];
+  legacyFinancials: LegacyFinancialRecord[];
+  metricSnapshots: EventMetricSnapshotRecord[];
   employees: EmployeeRecord[];
   reservations: ReservationRecord[];
   payments: PaymentRecord[];
@@ -24,6 +30,25 @@ export type StoreData = {
   auditLogs: AuditLogRecord[];
   importBatches: ImportBatchRecord[];
 };
+
+const EVENT_TYPES: EventTypeRecord[] = [
+  {
+    id: '55555555-5555-4555-8555-000000000001',
+    slug: 'natal',
+    name: 'Natal',
+    description: 'Ceia de Natal do Radisson Hotel Curitiba.',
+    active: true,
+    createdAt: '2026-11-01T12:00:00.000Z',
+  },
+  {
+    id: '55555555-5555-4555-8555-000000000002',
+    slug: 'reveillon',
+    name: 'Réveillon',
+    description: 'Ceia de Réveillon do Radisson Hotel Curitiba.',
+    active: true,
+    createdAt: '2026-11-01T12:00:00.000Z',
+  },
+];
 
 const EVENTS: EventRecord[] = [
   {
@@ -35,16 +60,61 @@ const EVENTS: EventRecord[] = [
     childPriceCents: 44825,
     courtesyFree: true,
     createdAt: '2026-11-01T12:00:00.000Z',
+    eventTypeId: EVENT_TYPES[0].id,
+    editionYear: 2026,
+    status: 'open',
+    isCurrentPeriod: true,
+    description: null,
   },
   {
     id: '22222222-2222-4222-8222-222222222222',
-    slug: 'reveillon-2027',
+    slug: 'reveillon-2026',
     name: 'Réveillon',
     eventDate: '2026-12-31',
     adultPriceCents: 108900,
     childPriceCents: 54450,
     courtesyFree: true,
     createdAt: '2026-11-01T12:00:00.000Z',
+    eventTypeId: EVENT_TYPES[1].id,
+    editionYear: 2026,
+    status: 'open',
+    isCurrentPeriod: true,
+    description: null,
+  },
+  // Edições históricas: existem para comparar em /analise e receber a
+  // importação das planilhas. Sem reservas até a importação; data pendente
+  // de confirmação, então `eventDate` fica vazio (não inventar data).
+  {
+    id: '66666666-6666-4666-8666-000000000001',
+    slug: 'natal-2025',
+    name: 'Natal',
+    eventDate: '',
+    adultPriceCents: 89650,
+    childPriceCents: 44825,
+    courtesyFree: true,
+    createdAt: '2026-11-01T12:00:00.000Z',
+    eventTypeId: EVENT_TYPES[0].id,
+    editionYear: 2025,
+    status: 'archived',
+    isCurrentPeriod: false,
+    description:
+      'Edição histórica importada de RESERVAS NATAL 2025-RHC-RECEPCAO10.xlsx. Data a confirmar pela gestão.',
+  },
+  {
+    id: '66666666-6666-4666-8666-000000000002',
+    slug: 'reveillon-2025',
+    name: 'Réveillon',
+    eventDate: '',
+    adultPriceCents: 108900,
+    childPriceCents: 54450,
+    courtesyFree: true,
+    createdAt: '2026-11-01T12:00:00.000Z',
+    eventTypeId: EVENT_TYPES[1].id,
+    editionYear: 2025,
+    status: 'archived',
+    isCurrentPeriod: false,
+    description:
+      'Edição histórica importada de RESERVAS REVEILLON 2025.xlsx. Data a confirmar pela gestão.',
   },
 ];
 
@@ -226,7 +296,7 @@ function seedReservations(): ReservationRecord[] {
     sourceFile:
       seed.eventId === EVENTS[0].id
         ? 'planilha-natal-2026.xlsx'
-        : 'planilha-reveillon-2027.xlsx',
+        : 'planilha-reveillon-2026.xlsx',
     sourceSheet: seed.eventId === EVENTS[0].id ? 'Natal' : 'Réveillon',
     sourceRow: null,
     statusOverride: null,
@@ -307,6 +377,9 @@ export function createSeedData(): StoreData {
   return {
     version: STORE_SCHEMA_VERSION,
     events: EVENTS,
+    eventTypes: EVENT_TYPES,
+    legacyFinancials: [],
+    metricSnapshots: [],
     employees: EMPLOYEES,
     reservations,
     payments: seedPayments(),
@@ -351,16 +424,23 @@ export function createSeedData(): StoreData {
 export function buildSnapshot(data: StoreData): DataSnapshot {
   const eventById = new Map(data.events.map((event) => [event.id, event]));
   const employeeById = new Map(data.employees.map((employee) => [employee.id, employee]));
+  const legacyByReservation = new Map(
+    (data.legacyFinancials ?? []).map((record) => [record.reservationId, record]),
+  );
   const views: ReservationView[] = data.reservations.map((reservation) =>
     buildReservationView(
       reservation,
       data.payments,
       eventById.get(reservation.eventId),
       reservation.employeeId ? employeeById.get(reservation.employeeId) : undefined,
+      legacyByReservation.get(reservation.id),
     ),
   );
   return {
     events: data.events,
+    eventTypes: data.eventTypes ?? [],
+    legacyFinancials: data.legacyFinancials ?? [],
+    metricSnapshots: data.metricSnapshots ?? [],
     employees: data.employees,
     reservations: sortReservationsNewestFirst(views),
     payments: data.payments,

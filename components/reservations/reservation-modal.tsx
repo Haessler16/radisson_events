@@ -185,6 +185,9 @@ export function ReservationModal({
     statusOverride: statusOverride || null,
   });
   const eventChanged = Boolean(reservation && reservation.eventId !== eventId);
+  const legacyPaidCents = reservation?.legacyPaidCents ?? null;
+  const legacyDueCents = reservation?.legacyDueCents ?? null;
+  const hasLegacyRecord = reservation?.legacyQuality != null;
 
   function chooseEvent(nextEventId: string) {
     setEventId(nextEventId);
@@ -578,7 +581,7 @@ export function ReservationModal({
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 pt-3 border-t border-line-strong">
               <div>
-                <div className="text-[10px] text-muted">Recebido</div>
+                <div className="text-[10px] text-muted">Recebido (operacional)</div>
                 <div className="text-sm font-semibold">{formatMoney(previewPaid)}</div>
               </div>
               <div>
@@ -592,6 +595,16 @@ export function ReservationModal({
                 </div>
               </div>
             </div>
+            {hasLegacyRecord && (
+              <p className="text-[10px] text-muted mt-3 pt-3 border-t border-line-strong">
+                Informado na planilha:{' '}
+                {legacyPaidCents === null
+                  ? 'pagamento não informado'
+                  : `${formatMoney(legacyPaidCents)} pago`}
+                {legacyDueCents !== null && ` · ${formatMoney(legacyDueCents)} a receber`}.
+                Este valor não é um recebimento operacional e não gera pagamento.
+              </p>
+            )}
           </section>
 
           {editing ? (
@@ -608,7 +621,14 @@ export function ReservationModal({
               <div className="mt-3 space-y-2">
                 {payments.length === 0 ? (
                   <p className="text-xs text-faint bg-surface-soft border border-line rounded-lg px-3 py-3">
-                    Nenhum pagamento lançado.
+                    Nenhum pagamento operacional lançado.
+                    {legacyPaidCents !== null && (
+                      <>
+                        {' '}
+                        A planilha informou {formatMoney(legacyPaidCents)} como pago, sem criar
+                        lançamento.
+                      </>
+                    )}
                   </p>
                 ) : (
                   payments.map((payment) => (

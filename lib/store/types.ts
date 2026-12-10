@@ -92,6 +92,11 @@ export interface DataStore {
     paymentId: string,
     actor: Actor,
   ): Promise<void>;
+  /**
+   * Define explicitamente quais edições formam o período operacional atual.
+   * A seleção substitui a anterior por completo e exige ao menos uma edição.
+   */
+  setCurrentPeriod(eventIds: string[], actor: Actor): Promise<{ eventIds: string[] }>;
   createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }>;
   updateEmployee(
     id: string,
@@ -100,4 +105,6 @@ export interface DataStore {
   ): Promise<void>;
   saveInfoBlocks(blocks: InfoBlockInput[], actor: Actor): Promise<InfoBlockRecord[]>;
   commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult>;
+  /** Upsert idempotente dos indicadores do dia para as edições operacionais. */
+  captureSnapshots(actor: Actor): Promise<{ captured: number; date: string }>;
 }

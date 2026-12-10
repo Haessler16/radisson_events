@@ -1,5 +1,6 @@
 import type {
   AdminStatus,
+  LegacyFinancialRecord,
   PaymentRecord,
   ReservationRecord,
   ReservationStatus,
@@ -107,6 +108,7 @@ export function buildReservationView(
   payments: PaymentRecord[],
   event: EventRecord | undefined,
   employee: EmployeeRecord | undefined,
+  legacy?: LegacyFinancialRecord | null,
 ): ReservationView {
   const ownPayments = payments.filter((payment) => payment.reservationId === reservation.id);
   const summary = summarizePayments(reservation.totalCents, ownPayments);
@@ -116,6 +118,10 @@ export function buildReservationView(
     eventSlug: event?.slug ?? '',
     employeeName: employee?.name ?? 'Não informado',
     ...summary,
+    legacyTotalCents: legacy?.totalCents ?? null,
+    legacyPaidCents: legacy?.paidCents ?? null,
+    legacyDueCents: legacy?.dueCents ?? null,
+    legacyQuality: legacy?.quality ?? null,
     status: deriveStatus({
       totalCents: reservation.totalCents,
       paidCents: summary.paidCents,

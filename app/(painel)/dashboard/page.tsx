@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Info,
   Plus,
+  Settings2,
   TrendingUp,
   Users,
   Wallet,
@@ -17,27 +18,43 @@ import { PageHeader } from '@/components/ui/page-header';
 import { StatCard } from '@/components/ui/stat-card';
 import { ReservationTable } from '@/components/reservations/reservation-table';
 import { ReservationModal } from '@/components/reservations/reservation-modal';
+import { CurrentPeriodModal } from '@/components/events/current-period-modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadingState } from '@/components/ui/feedback';
 import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
+import { currentPeriodEvents, eventLabel } from '@/lib/domain/event-period';
+import { resolveEventType } from '@/lib/domain/analytics';
 
 export default function DashboardPage() {
   const { data, loading } = useApp();
   const [eventId, setEventId] = useState('all');
   const [includeWaitlist, setIncludeWaitlist] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Somente o período operacional atual. Resultados de anos anteriores ficam
+  // em Análise de eventos, nunca misturados nos indicadores do dashboard.
+  const currentEvents = useMemo(
+    () => currentPeriodEvents(data?.events ?? []),
+    [data?.events],
+  );
+  const currentEventIds = useMemo(
+    () => new Set(currentEvents.map((event) => event.id)),
+    [currentEvents],
+  );
 
   const filtered = useMemo(() => {
     const reservations = data?.reservations ?? [];
     return reservations.filter((reservation) => {
+      if (!currentEventIds.has(reservation.eventId)) return false;
       if (reservation.canceledAt) return false;
       if (!includeWaitlist && reservation.waitlist) return false;
       if (eventId !== 'all' && reservation.eventId !== eventId) return false;
       return true;
     });
-  }, [data?.reservations, eventId, includeWaitlist]);
+  }, [data?.reservations, currentEventIds, eventId, includeWaitlist]);
 
   const totals = useMemo(() => {
     const people = filtered.reduce(
@@ -61,17 +78,18 @@ export default function DashboardPage() {
   }, [filtered]);
 
   const byEvent = useMemo(() => {
-    return (data?.events ?? []).map((event) => {
+    return currentEvents.map((event) => {
       const rows = filtered.filter((reservation) => reservation.eventId === event.id);
       return {
         event,
+        isNatal: resolveEventType(event, data?.eventTypes ?? []).slug === 'natal',
         count: rows.length,
         people: rows.reduce((sum, reservation) => sum + reservation.guestsTotal, 0),
         total: rows.reduce((sum, reservation) => sum + reservation.totalCents, 0),
         paid: rows.reduce((sum, reservation) => sum + reservation.paidCents, 0),
       };
     });
-  }, [data?.events, filtered]);
+  }, [currentEvents, filtered, data?.eventTypes]);
 
   const editing = editingId
     ? (data?.reservations.find((reservation) => reservation.id === editingId) ?? null)
@@ -88,23 +106,28 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader
-        eyebrow="VISÃO GERAL · TEMPORADA 2026"
+        eyebrow="VISÃO GERAL · PERÍODO ATUAL"
         title={
           <>
             Celebrações especiais<span className="text-gold">.</span>
           </>
         }
-        subtitle="Acompanhe reservas, pessoas, faturamento e pendências de dados. Canceladas não entram nos indicadores."
+        subtitle="Acompanhe reservas, pessoas, faturamento e pendências de dados do período operacional atual. Canceladas não entram nos indicadores."
         actions={
-          <button
-            className="btn-primary flex items-center justify-center gap-2"
-            onClick={() => {
-              setEditingId(null);
-              setModalOpen(true);
-            }}
-          >
-            <Plus size={16} /> Nova reserva
-          </button>
+          <>
+            <Link href="/analise" className="btn-quiet flex items-center gap-2">
+              <TrendingUp size={14} /> Comparar anos
+            </Link>
+            <button
+              className="btn-primary flex items-center justify-center gap-2"
+              onClick={() => {
+                setEditingId(null);
+                setModalOpen(true);
+              }}
+            >
+              <Plus size={16} /> Nova reserva
+            </button>
+          </>
         }
       />
 
@@ -118,9 +141,9 @@ export default function DashboardPage() {
               onChange={(event) => setEventId(event.target.value)}
             >
               <option value="all">Todos os eventos</option>
-              {data.events.map((event) => (
+              {currentEvents.map((event) => (
                 <option key={event.id} value={event.id}>
-                  {event.name}
+                  {eventLabel(event)}
                 </option>
               ))}
             </select>
@@ -151,11 +174,28 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <div className="panel p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="eyebrow">PERÍODO OPERACIONAL</div>
+          <p className="text-xs text-muted mt-1">
+            {currentEvents.length > 0
+              ? `Atual: ${currentEvents.map(eventLabel).join(' · ')}`
+              : 'Nenhuma edição marcada no período atual.'}
+          </p>
+        </div>
+        <button
+          className="btn-quiet flex items-center gap-2"
+          onClick={() => setPeriodModalOpen(true)}
+        >
+          <Settings2 size={14} /> Alterar período atual
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3 mb-4">
         <StatCard
           label="Reservas válidas"
           value={String(totals.reservations)}
-          sub={`${byEvent.map((item) => `${item.count} ${item.event.name}`).join(' · ')}`}
+          sub={`${byEvent.map((item) => `${item.count} ${eventLabel(item.event)}`).join(' · ')}`}
           icon={Ticket}
         />
         <StatCard
@@ -222,18 +262,14 @@ export default function DashboardPage() {
             <span className="text-[10px] text-faint">Filtro atual</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {byEvent.map(({ event, count, people, total, paid }) => (
+            {byEvent.map(({ event, isNatal, count, people, total, paid }) => (
               <div
                 key={event.id}
-                className={`rounded-xl p-4 ${event.name === 'Natal' ? 'bg-natal-soft' : 'bg-surface-soft'
-                  }`}
+                className={`rounded-xl p-4 ${isNatal ? 'bg-natal-soft' : 'bg-surface-soft'}`}
               >
                 <div className="flex items-center gap-2 text-xs text-danger">
-                  <span
-                    className={`w-2 h-2 rounded-full ${event.name === 'Natal' ? 'bg-natal' : 'bg-reveillon'
-                      }`}
-                  />
-                  {event.name} {event.slug.endsWith('2027') ? '2027' : '2026'}
+                  <span className={`w-2 h-2 rounded-full ${isNatal ? 'bg-natal' : 'bg-reveillon'}`} />
+                  {eventLabel(event)}
                 </div>
                 <div className="text-2xl font-semibold mt-3">{count}</div>
                 <div className="text-[12px] text-muted">reservas · {people} pessoas</div>
@@ -305,6 +341,10 @@ export default function DashboardPage() {
             setEditingId(null);
           }}
         />
+      )}
+
+      {periodModalOpen && (
+        <CurrentPeriodModal onClose={() => setPeriodModalOpen(false)} />
       )}
     </>
   );

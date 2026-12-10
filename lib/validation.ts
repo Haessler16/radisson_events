@@ -107,6 +107,13 @@ export const paymentSchema = z
   })
   .strict();
 
+export const currentPeriodSchema = z
+  .object({
+    /** Lista completa: substitui a seleção anterior. Várias edições são válidas. */
+    eventIds: z.array(z.string().uuid()).min(1).max(50),
+  })
+  .strict();
+
 export const employeeCreateSchema = z
   .object({
     name: safeString(120, 2),
@@ -138,11 +145,25 @@ export const infoBlocksSchema = z
   })
   .strict();
 
+const sourceRawSchema = z
+  .object({
+    headers: z.array(safeString(200)).max(64).default([]),
+    row: z.array(safeString(300)).max(64).default([]),
+    extra: z
+      .record(safeString(300))
+      .default({})
+      .refine((value) => Object.keys(value).length <= 64, 'Colunas extras demais.'),
+    stayRaw: safeString(40).default(''),
+  })
+  .strict();
+
 export const importRowSchema = z
   .object({
     rowNumber: z.number().int().positive().max(100_000),
     sheetName: safeString(120),
-    guestName: safeString(160, 2),
+    // Nome pode faltar na planilha (linha pendente de identificação). Nesse
+    // caso a linha precisa vir marcada com a flag `nome_ausente`.
+    guestName: safeString(160).default(''),
     phone: safeString(60).default(''),
     bookingCode: safeString(80).default(''),
     employeeName: safeString(120).default(''),
@@ -156,11 +177,16 @@ export const importRowSchema = z
     notes: safeString(2000).default(''),
     waitlist: z.boolean().default(false),
     flags: z.array(safeString(80)).max(30).default([]),
+    sourceRaw: sourceRawSchema.nullable().optional().default(null),
   })
   .strict()
   .refine((row) => row.adults + row.children + row.courtesy >= 1, {
     message: 'Linha sem convidados não pode ser importada.',
     path: ['adults'],
+  })
+  .refine((row) => row.guestName.length > 0 || row.flags.includes('nome_ausente'), {
+    message: 'Linha sem nome exige a marcação nome_ausente.',
+    path: ['guestName'],
   });
 
 export const IMPORT_MAX_ROWS = 2000;
@@ -172,6 +198,8 @@ export const importCommitSchema = z
       'Nome de arquivo inválido.',
     ),
     eventId: z.string().uuid(),
+    /** Permissão explícita para importar em edição arquivada. */
+    isHistoricalImport: z.boolean().default(false),
     /** Impede que o mesmo lote seja importado duas vezes por duplo clique/retry. */
     idempotencyKey: z.string().uuid(),
     rows: z

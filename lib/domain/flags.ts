@@ -17,6 +17,14 @@ export const REVIEW_FLAGS = [
   'funcionario_nao_vinculado',
   'funcionario_invalido',
   'multiplos_codigos_reserva',
+  'nome_ausente',
+  'pagamento_acima_total',
+  'hospedagem_desconhecida',
+  'total_zero_pagantes',
+  'conflito_financeiro',
+  'conflito_origem',
+  'historical_price_differs_from_current',
+  'valor_historico',
 ] as const;
 
 export function needsReview(reservation: Pick<ReservationView, 'dataQualityFlags'>): boolean {

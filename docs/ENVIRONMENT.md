@@ -28,7 +28,8 @@ Supabase, `.env.local` local).
 | `CSP_REPORT_URI` | servidor | destino dos relatórios de violação CSP | não | padrão `/api/csp-report` em produção; pode substituir por um endpoint externo. |
 | `DATA_FILE` | dev, teste | caminho do JSON de demonstração local (modo de demonstração) | não | usado nos testes e no dev sem Supabase configurado. Não usar em produção. |
 | `APP_ACCESS_PIN` | dev, demonstrativo | código de acesso de curta duração para demonstrações; **ignorado em produção** | não em produção (na verdade, deve estar ausente em produção) | em desenvolvimento é útil para teste rápido; em produção o app avisa no log de que ignora o PIN. Não usá-lo em produção. |
-| `SUPABASE_SERVICE_ROLE_KEY` | servidor (admin) | chave de serviço para tarefas administrativas raras (migrações, painel de admin) | **sim** | a rotação do app nunca usa essa chave; se mantida no ambiente por algum script externo, nunca excrita em arquivo de build nem exposta ao navegador. |
+| `SUPABASE_SERVICE_ROLE_KEY` | servidor (admin) | chave de serviço usada **somente** pela captura agendada de snapshots (`getSystemStore`) e pelo script `npm run import:historico`. Nunca em rotas de usuário. | **sim** | obtenha no dashboard (Project Settings → API → `service_role`). Sem ela, o cron de snapshots responde 503 e o script de importação recusa credencial de usuário. Nunca use prefixo `NEXT_PUBLIC_`. |
+| `CRON_SECRET` | servidor + agendador | segredo que autoriza `GET/POST /api/analytics/snapshot/cron` via `Authorization: Bearer <segredo>` | **sim** | `openssl rand -base64 48`. Configure o mesmo valor no app e no agendador (Vercel Cron envia o header automaticamente a partir dessa variável). Sem ele o endpoint responde 503. |
 
 ## Variáveis definidas automaticamente / de plataforma
 
@@ -61,16 +62,20 @@ openssl rand -base64 48
   ou domínio de revisão da Vercel) e, se usar o mesmo projeto Supabase de staging, a URL lá.
 - `APP_ACCESS_PIN` deve estar ausente do ambiente de produção; se presente, o arranque emite um
   aviso, mas não é bloqueante — remova o valor do ambiente de produção como parte do deploy.
-- `SUPABASE_SERVICE_ROLE_KEY` não é usada por nenhuma rota do app; se existir por scripts externos
-  (por exemplo `supabase db pull`), mantenha-a restrita ao painel de deploy/CI e não em `.env` do
-  app em produção.
+- `SUPABASE_SERVICE_ROLE_KEY` só é usada pela captura agendada de snapshots e pelo script de
+  importação histórica. No app, ela fica restrita ao servidor (`getSystemStore`), nunca é enviada
+  ao navegador e nunca atende requisições comuns de usuário. Mantenha-a apenas no gerenciador de
+  segredos do deploy (Vercel/CI), jamais em `.env` versionado.
+- `CRON_SECRET` deve ser diferente por ambiente e nunca ter prefixo `NEXT_PUBLIC_`. O agendador
+  envia o header `Authorization: Bearer <segredo>`; a comparação é em tempo constante.
 
 ## Onde o código lê cada variável
 
 | Variável | Arquivo principal | Efeito |
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `lib/supabase/env.ts`, `lib/supabase/rest.ts`, `lib/security/headers.ts`, `components/app-provider.tsx` | conexão Supabase no servidor e no cliente; sem elas, modo de demonstração local |
-| `SUPABASE_SERVICE_ROLE_KEY` | `lib/supabase/rest.ts` | chave de serviço usada apenas em operações administrativas raras; nunca exposta ao navegador |
+| `SUPABASE_SERVICE_ROLE_KEY` | `lib/supabase/rest.ts`, `lib/store/index.ts` (`getSystemStore`), `scripts/import-historico.ts` | captura agendada de snapshots e importação histórica; nunca em rotas de usuário nem exposta ao navegador |
+| `CRON_SECRET` | `app/api/analytics/snapshot/cron/route.ts` | autoriza a captura diária de snapshots via `Authorization: Bearer` |
 | `APP_SESSION_SECRET` | `lib/security/config.ts` | assinatura de sessão e CSRF; sem segredo forte o arranque falha em produção |
 | `APP_ACCESS_PIN` | `lib/auth.ts`, `lib/security/config.ts` | habilita acesso por PIN apenas quando `NODE_ENV !== 'production'` |
 | `APP_ALLOWED_ORIGINS`, `NEXT_PUBLIC_APP_URL`, `APP_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL` | `lib/security/config.ts` | composição da allowlist de origens para mutações |
@@ -79,6 +84,20 @@ openssl rand -base64 48
 | `DATA_FILE` | `lib/store/json-store.ts` | caminho do arquivo JSON de demonstração local; não usado em produção |
 | `AUTH_EMAIL_DOMAIN` | `app/login/actions.ts` | domínio usado para converter login por usuário em e-mail de autenticação Supabase |
 | `NODE_ENV`, `NEXT_RUNTIME` | `instrumentation.ts`, `middleware.ts`, componentes e `lib/security/config.ts` | comportamento de runtime e ativação das validações bloqueantes |
+
+### Captura agendada de snapshots
+
+O arquivo `vercel.json` registra um cron diário (`0 9 * * *`) para
+`/api/analytics/snapshot/cron`. O endpoint:
+
+- recebe `GET` (Vercel Cron) ou `POST` (agendador externo);
+- exige `Authorization: Bearer $CRON_SECRET` (comparação em tempo constante);
+- calcula todos os indicadores no servidor a partir de reservas, pagamentos e valores legados;
+- grava via `capture_event_metric_snapshots`, executável apenas por `service_role` (migration 0007).
+
+Fora da Vercel, agende o mesmo endpoint com `curl -H "Authorization: Bearer $CRON_SECRET"`.
+O endpoint manual `POST /api/analytics/snapshot` continua disponível para um usuário autenticado,
+mas também usa o papel de sistema no servidor para gravar.
 
 ## Inspeção do arranque (dev e produção)
 

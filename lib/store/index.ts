@@ -2,7 +2,11 @@ import { demoModeAllowed, isProduction } from '../security/config.ts';
 import { AppError } from '../security/errors.ts';
 import { supabaseConfigured } from '../supabase/env.ts';
 import { getRequestSession } from '../supabase/request.ts';
-import { getSupabasePublishableKey, getSupabaseUrl } from '../supabase/rest.ts';
+import {
+  getServiceRoleConfig,
+  getSupabasePublishableKey,
+  getSupabaseUrl,
+} from '../supabase/rest.ts';
 import { SupabaseStore } from '../supabase/store.ts';
 import { JsonStore } from './json-store.ts';
 import type { DataStore } from './types.ts';
@@ -41,6 +45,32 @@ export async function getStore(request: Request): Promise<DataStore> {
 
   if (!demoModeAllowed()) {
     throw new AppError('Configure o Supabase para usar a aplicação.', 503);
+  }
+
+  if (!jsonStore) jsonStore = new JsonStore();
+  return jsonStore;
+}
+
+/**
+ * Store de sistema para tarefas agendadas confiáveis (cron de snapshots).
+ *
+ * Usa `SUPABASE_SERVICE_ROLE_KEY` quando o Supabase está configurado; a
+ * migration 0007 permite a captura de snapshots apenas por esse papel. Nunca
+ * use este store para atender requisições comuns de usuário.
+ */
+export function getSystemStore(): DataStore {
+  const serviceRole = getServiceRoleConfig();
+  if (serviceRole) return new SupabaseStore(serviceRole);
+
+  if (supabaseConfigured()) {
+    throw new AppError(
+      'SUPABASE_SERVICE_ROLE_KEY não configurada: a captura agendada de snapshots está indisponível.',
+      503,
+    );
+  }
+
+  if (isProduction()) {
+    throw new AppError('Armazenamento compartilhado não configurado.', 503);
   }
 
   if (!jsonStore) jsonStore = new JsonStore();

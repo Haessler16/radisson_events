@@ -1,9 +1,13 @@
 import type {
   AuditLogRecord,
   EmployeeRecord,
+  EventMetricSnapshotRecord,
   EventRecord,
+  EventTypeRecord,
   ImportBatchRecord,
+  ImportSourceRaw,
   InfoBlockRecord,
+  LegacyFinancialRecord,
   PaymentRecord,
   ReservationRecord,
 } from '../domain/types.ts';
@@ -18,6 +22,26 @@ const nullableStr = (value: unknown): string | null =>
 const nullableNum = (value: unknown): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value);
 
+/** Reconstrói a linha original da planilha a partir do JSONB gravado. */
+export function toSourceRaw(value: unknown): ImportSourceRaw | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const strings = (input: unknown): string[] =>
+    Array.isArray(input) ? input.map((item) => String(item ?? '')) : [];
+  const extra: Record<string, string> = {};
+  if (raw.extra && typeof raw.extra === 'object' && !Array.isArray(raw.extra)) {
+    for (const [key, item] of Object.entries(raw.extra as Record<string, unknown>)) {
+      extra[String(key)] = String(item ?? '');
+    }
+  }
+  return {
+    headers: strings(raw.headers),
+    row: strings(raw.row),
+    extra,
+    stayRaw: typeof raw.stayRaw === 'string' ? raw.stayRaw : '',
+  };
+}
+
 export function toEvent(row: Row): EventRecord {
   return {
     id: str(row.id),
@@ -28,6 +52,76 @@ export function toEvent(row: Row): EventRecord {
     childPriceCents: num(row.child_price_cents),
     courtesyFree: bool(row.courtesy_free),
     createdAt: str(row.created_at),
+    eventTypeId: nullableStr(row.event_type_id),
+    editionYear: nullableNum(row.edition_year),
+    status: (nullableStr(row.status) as EventRecord['status']) ?? 'open',
+    description: nullableStr(row.description),
+    isCurrentPeriod: bool(row.is_current_period),
+  };
+}
+
+export function toEventType(row: Row): EventTypeRecord {
+  return {
+    id: str(row.id),
+    slug: str(row.slug),
+    name: str(row.name),
+    description: nullableStr(row.description),
+    active: bool(row.active),
+    createdAt: str(row.created_at),
+  };
+}
+
+export function toLegacyFinancial(row: Row): LegacyFinancialRecord {
+  return {
+    reservationId: str(row.reservation_id),
+    totalCents: nullableNum(row.total_cents),
+    paidCents: nullableNum(row.paid_cents),
+    dueCents: nullableNum(row.due_cents),
+    quality: (nullableStr(row.financial_status) as LegacyFinancialRecord['quality']) ?? 'unknown',
+    sourceFile: nullableStr(row.source_file),
+    sourceSheet: nullableStr(row.source_sheet),
+    sourceRow: nullableNum(row.source_row),
+    note: str(row.note),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+export function toMetricSnapshot(row: Row): EventMetricSnapshotRecord {
+  return {
+    id: str(row.id),
+    eventId: str(row.event_id),
+    snapshotDate: str(row.snapshot_date),
+    reservationsCount: num(row.reservations_count),
+    adultsCount: num(row.adults_count),
+    childrenCount: num(row.children_count),
+    courtesyCount: num(row.courtesy_count),
+    guestsCount: num(row.guests_count),
+    soldCents: num(row.sold_cents),
+    receivedCents: nullableNum(row.received_cents),
+    pendingCents: nullableNum(row.pending_cents),
+    financialQuality:
+      (nullableStr(row.financial_quality) as EventMetricSnapshotRecord['financialQuality']) ??
+      'unknown',
+    createdAt: str(row.created_at),
+  };
+}
+
+export function metricSnapshotToRow(record: EventMetricSnapshotRecord): Row {
+  return {
+    id: record.id,
+    event_id: record.eventId,
+    snapshot_date: record.snapshotDate,
+    reservations_count: record.reservationsCount,
+    adults_count: record.adultsCount,
+    children_count: record.childrenCount,
+    courtesy_count: record.courtesyCount,
+    guests_count: record.guestsCount,
+    sold_cents: record.soldCents,
+    received_cents: record.receivedCents,
+    pending_cents: record.pendingCents,
+    financial_quality: record.financialQuality,
+    created_at: record.createdAt,
   };
 }
 
@@ -68,6 +162,7 @@ export function toReservation(row: Row): ReservationRecord {
     dataQualityFlags: Array.isArray(row.data_quality_flags)
       ? (row.data_quality_flags as string[])
       : [],
+    sourceRaw: toSourceRaw(row.source_raw),
     createdByEmployeeId: nullableStr(row.created_by_employee_id),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -100,6 +195,7 @@ export function reservationToRow(reservation: ReservationRecord): Row {
     canceled_at: reservation.canceledAt,
     canceled_reason: reservation.canceledReason,
     data_quality_flags: reservation.dataQualityFlags,
+    source_raw: reservation.sourceRaw ?? null,
     created_by_employee_id: reservation.createdByEmployeeId,
     created_at: reservation.createdAt,
     updated_at: reservation.updatedAt,

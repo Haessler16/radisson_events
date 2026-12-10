@@ -3,12 +3,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type {
   Actor,
+  EventMetricSnapshotRecord,
   ImportCommitInput,
   ImportCommitResult,
   InfoBlockRecord,
   PaymentRecord,
   ReservationRecord,
 } from '../domain/types.ts';
+import { computeEditionMetrics, legacyRowQuality } from '../domain/analytics.ts';
 import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
@@ -69,6 +71,20 @@ async function readData(): Promise<StoreData> {
     if (parsed.version !== STORE_SCHEMA_VERSION) {
       parsed.version = STORE_SCHEMA_VERSION;
     }
+    // Compatibilidade com arquivos gerados por versões anteriores.
+    // Sem `isCurrentPeriod`, só edições abertas entram no período atual — a
+    // mesma regra do backfill da migration 0008.
+    if (!Array.isArray(parsed.events)) parsed.events = [];
+    parsed.events = parsed.events.map((event) => ({
+      ...event,
+      isCurrentPeriod:
+        typeof event.isCurrentPeriod === 'boolean'
+          ? event.isCurrentPeriod
+          : event.status === 'open',
+    }));
+    if (!Array.isArray(parsed.eventTypes)) parsed.eventTypes = [];
+    if (!Array.isArray(parsed.legacyFinancials)) parsed.legacyFinancials = [];
+    if (!Array.isArray(parsed.metricSnapshots)) parsed.metricSnapshots = [];
     return parsed;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -135,6 +151,40 @@ function validateOverride(status: string | null, reason: string | null): void {
   }
 }
 
+/**
+ * Regras de status aplicadas no servidor (nunca confiar no evento/flag do
+ * navegador). Edições encerradas ou arquivadas não aceitam reservas novas;
+ * importação em edição arquivada exige o fluxo histórico explícito.
+ */
+function assertEventAcceptsNewReservation(event: { status?: string }): void {
+  const status = event.status ?? 'open';
+  if (status === 'closed') {
+    throw new AppError('A edição está encerrada e não aceita novas reservas.', 422);
+  }
+  if (status === 'archived') {
+    throw new AppError('A edição está arquivada e não aceita novas reservas.', 422);
+  }
+}
+
+function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
+  const status = event.status ?? 'open';
+  if (status === 'closed') {
+    throw new AppError('A edição está encerrada e não aceita importações.', 422);
+  }
+  if (status === 'archived' && !historical) {
+    throw new AppError(
+      'A edição está arquivada. Marque a importação como histórica para continuar.',
+      422,
+    );
+  }
+  if (status !== 'archived' && historical) {
+    throw new AppError(
+      'Importação histórica só é permitida em edição arquivada. Desmarque a opção ou escolha a edição histórica correta.',
+      422,
+    );
+  }
+}
+
 function applyNewTotal(
   reservation: ReservationRecord,
   input: UpdateReservationInput,
@@ -166,6 +216,7 @@ export class JsonStore implements DataStore {
       const data = await readData();
       validateCounts(input.adults, input.children, input.courtesy);
       const event = findEvent(data, input.eventId);
+      assertEventAcceptsNewReservation(event);
       const owner = findEmployee(data, input.employeeId);
       if (!owner.active) {
         throw new AppError(
@@ -253,6 +304,11 @@ export class JsonStore implements DataStore {
       const { reservation, index } = findReservation(data, id);
       validateCounts(input.adults, input.children, input.courtesy);
       const event = findEvent(data, input.eventId);
+      // Mover uma reserva para outra edição é equivalente a criá-la naquela
+      // edição: a edição de destino precisa aceitar novas reservas.
+      if (event.id !== reservation.eventId) {
+        assertEventAcceptsNewReservation(event);
+      }
       const owner = findEmployee(data, input.employeeId);
       if (!owner.active) {
         throw new AppError(
@@ -442,6 +498,54 @@ export class JsonStore implements DataStore {
     });
   }
 
+  async setCurrentPeriod(eventIds: string[], actor: Actor): Promise<{ eventIds: string[] }> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const unique = [...new Set(eventIds)];
+      if (unique.length === 0) {
+        throw new AppError('Selecione ao menos uma edição para o período atual.', 422);
+      }
+      if (unique.length > 50) {
+        throw new AppError('Selecione no máximo 50 edições para o período atual.', 422);
+      }
+      const selected = unique.map((id) => findEvent(data, id));
+      for (const event of selected) {
+        const status = event.status ?? 'open';
+        if (status === 'archived' || status === 'closed') {
+          throw new AppError(
+            `A edição ${event.name} está ${status === 'archived' ? 'arquivada' : 'encerrada'} e não pode fazer parte do período atual.`,
+            422,
+          );
+        }
+      }
+      const selectedIds = new Set(unique);
+      const before = data.events.filter((event) => event.isCurrentPeriod).map((event) => event.id);
+      const changed = data.events.filter(
+        (event) => Boolean(event.isCurrentPeriod) !== selectedIds.has(event.id),
+      );
+      data.events = data.events.map((event) => ({
+        ...event,
+        isCurrentPeriod: selectedIds.has(event.id),
+      }));
+      if (changed.length > 0) {
+        data.auditLogs.push(
+          makeAudit({
+            entityType: 'event_period',
+            entityId: 'current',
+            action: 'periodo_atual_alterado',
+            actor: actorContext,
+            beforeState: { eventIds: before },
+            afterState: { eventIds: unique },
+            metadata: { edicoes: selected.map((event) => event.name) },
+          }),
+        );
+        await writeData(data);
+      }
+      return { eventIds: unique };
+    });
+  }
+
   async createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }> {
     return withLock(async () => {
       const data = await readData();
@@ -543,10 +647,73 @@ export class JsonStore implements DataStore {
     });
   }
 
+  async captureSnapshots(actor: Actor): Promise<{ captured: number; date: string }> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const date = todayIsoDate();
+      const now = new Date().toISOString();
+      let captured = 0;
+
+      for (const event of data.events) {
+        // Edições arquivadas já têm resultado final: não fabricar "evolução".
+        if (event.status === 'archived') continue;
+        const metrics = computeEditionMetrics({
+          event,
+          reservations: data.reservations,
+          payments: data.payments,
+          legacyFinancials: data.legacyFinancials,
+          snapshots: data.metricSnapshots,
+        });
+        const record: EventMetricSnapshotRecord = {
+          id:
+            data.metricSnapshots.find(
+              (snapshot) => snapshot.eventId === event.id && snapshot.snapshotDate === date,
+            )?.id ?? randomUUID(),
+          eventId: event.id,
+          snapshotDate: date,
+          reservationsCount: metrics.reservations,
+          adultsCount: metrics.adults,
+          childrenCount: metrics.children,
+          courtesyCount: metrics.courtesy,
+          guestsCount: metrics.guests,
+          soldCents: metrics.soldCents,
+          receivedCents: metrics.receivedCents,
+          pendingCents: metrics.pendingCents,
+          financialQuality: metrics.financialQuality,
+          createdAt: now,
+        };
+        const index = data.metricSnapshots.findIndex(
+          (snapshot) => snapshot.eventId === event.id && snapshot.snapshotDate === date,
+        );
+        if (index >= 0) data.metricSnapshots[index] = record;
+        else data.metricSnapshots.push(record);
+        captured += 1;
+      }
+
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event_metric_snapshot',
+          entityId: date,
+          action: 'snapshots_capturados',
+          actor: actorContext,
+          beforeState: null,
+          afterState: { data: date, capturados: captured },
+        }),
+      );
+      await writeData(data);
+      return { captured, date };
+    });
+  }
+
   async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
     return withLock(async () => {
       const data = await readData();
-      findEvent(data, input.eventId);
+      const event = findEvent(data, input.eventId);
+      // O status e a flag histórica são validados no servidor. Uma edição
+      // arquivada só aceita importação quando o fluxo histórico é explícito;
+      // uma edição encerrada não aceita nenhuma importação.
+      assertEventAcceptsImport(event, input.isHistoricalImport === true);
       const actorContext = resolveActor(data, actor);
 
       // Idempotência: repetir a confirmação do mesmo lote devolve o resultado
@@ -584,6 +751,12 @@ export class JsonStore implements DataStore {
           (paidByReservation.get(payment.reservationId) ?? 0) + payment.amountCents,
         );
       }
+      // O valor pago de uma reserva histórica vem do registro legado. Somar
+      // `payments` aqui faria a reimportação acusar conflito falso, porque a
+      // planilha não cria mais transações de pagamento.
+      const legacyPaidByReservation = new Map<string, number | null>(
+        data.legacyFinancials.map((record) => [record.reservationId, record.paidCents]),
+      );
 
       const createdEmployees: string[] = [];
       const duplicates: ImportCommitResult['duplicates'] = [];
@@ -626,7 +799,9 @@ export class JsonStore implements DataStore {
           employeeName: reservation.employeeId
             ? employeeNameById.get(reservation.employeeId) ?? ''
             : '',
-          paidCents: paidByReservation.get(reservation.id) ?? 0,
+          paidCents: legacyPaidByReservation.has(reservation.id)
+            ? legacyPaidByReservation.get(reservation.id) ?? null
+            : paidByReservation.get(reservation.id) ?? 0,
         });
         const entry: SourceEntry = { snapshot, reservation, index };
 
@@ -740,12 +915,10 @@ export class JsonStore implements DataStore {
             notes: row.notes.trim(),
             waitlist: row.waitlist,
             dataQualityFlags: row.flags,
+            sourceRaw: row.sourceRaw ?? sourceEntry.reservation.sourceRaw ?? null,
             updatedAt: now,
           };
           data.reservations[sourceEntry.index] = reservation;
-          existingNames.add(
-            `${reservation.eventId}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
-          );
           data.auditLogs.push(
             makeAudit({
               entityType: 'reservation',
@@ -805,7 +978,9 @@ export class JsonStore implements DataStore {
           notes: row.notes.trim(),
           totalCents: row.totalCents,
           legacyDueCents: row.legacyDueCents,
-          isHistorical: true,
+          // Só é histórica quando o fluxo histórico foi autorizado. A flag não
+          // pode ser inferida apenas por a reserva vir de planilha.
+          isHistorical: input.isHistoricalImport === true,
           source: 'import',
           sourceFile: input.fileName,
           sourceSheet: row.sheetName,
@@ -816,25 +991,33 @@ export class JsonStore implements DataStore {
           canceledAt: null,
           canceledReason: null,
           dataQualityFlags: row.flags,
+          sourceRaw: row.sourceRaw ?? null,
           createdByEmployeeId: actor.employeeId,
           createdAt: now,
           updatedAt: now,
         };
         const reservationIndex = data.reservations.length;
         data.reservations.push(reservation);
-        if (row.paidCents !== null && row.paidCents > 0) {
-          data.payments.push({
-            id: randomUUID(),
-            reservationId,
-            amountCents: row.paidCents,
-            method: 'outro',
-            paidAt: todayIsoDate(),
-            note: 'Pagamento histórico importado da planilha.',
-            origin: 'imported',
-            createdByEmployeeId: actor.employeeId,
-            createdAt: now,
-          });
-        }
+        // A planilha não informa transações individuais (método, data, origem).
+        // O agregado "VALOR PAGO" fica guardado como dado legado, com qualidade
+        // e proveniência; nenhum pagamento transacional é fabricado.
+        data.legacyFinancials.push({
+          reservationId,
+          totalCents: row.totalCents,
+          paidCents: row.paidCents,
+          dueCents: row.legacyDueCents,
+          quality: legacyRowQuality({
+            totalCents: row.totalCents,
+            paidCents: row.paidCents,
+            dueCents: row.legacyDueCents,
+          }),
+          sourceFile: input.fileName,
+          sourceSheet: row.sheetName,
+          sourceRow: row.rowNumber,
+          note: 'Valores financeiros informados na planilha histórica. Não são pagamentos transacionais.',
+          createdAt: now,
+          updatedAt: now,
+        });
 
         const snapshot = sourceSnapshotFromReservation({
           ...reservation,
@@ -846,7 +1029,10 @@ export class JsonStore implements DataStore {
         sourceEntries.set(rowKey, entry);
         sourceRowPositions.set(positionKey, entry);
         if (scopedBookingKey) existingBookings.add(scopedBookingKey);
-        existingNames.add(nameKey);
+        // NÃO adicionar o nome recém-criado a `existingNames`: nomes repetidos
+        // dentro do MESMO lote são reservas distintas (famílias/hóspedes
+        // homônimos) e não devem ser deduplicados. A checagem por nome+valor
+        // vale apenas contra o que já existia antes deste lote.
         processedReservations.add(reservation.id);
         imported += 1;
       }

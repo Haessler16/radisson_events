@@ -5,9 +5,11 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  History,
   Loader2,
   RotateCcw,
   UploadCloud,
@@ -27,7 +29,14 @@ import {
 import { escapeCsvCell, safeDownloadFileName } from '@/lib/security/sanitize';
 import type { ImportCommitResult, ImportRowAction } from '@/lib/domain/types';
 import { formatMoney } from '@/lib/domain/pricing';
+import {
+  currentPeriodEvents,
+  editionYear,
+  eventLabel,
+  historicalEvents,
+} from '@/lib/domain/event-period';
 
+type ImportMode = 'current' | 'historical';
 type RowStatus = ImportRowAction | 'error';
 type Filter = 'all' | RowStatus;
 type CommitResponse = { result: ImportCommitResult };
@@ -167,12 +176,27 @@ export default function ImportPage() {
   const [result, setResult] = useState<ImportCommitResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, number>>({});
+  // O modo vem do destino escolhido: período atual ou edição de ano anterior.
+  // Não existe caixa "histórica" independente do evento.
+  const [mode, setMode] = useState<ImportMode>('current');
+  const [historicalYear, setHistoricalYear] = useState('');
   // Chave de idempotência: um duplo clique/retry não importa o lote duas vezes.
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const events = data?.events ?? [];
-  const selectedEvent =
-    events.find((event) => event.id === eventId) ?? events[0] ?? null;
+  const currentEvents = currentPeriodEvents(events);
+  // Só edições arquivadas aceitam importação histórica (regra do servidor).
+  const archivedEvents = historicalEvents(events).filter((event) => event.status === 'archived');
+  const importYears = [...new Set(archivedEvents.map(editionYear).filter((year) => year > 0))].sort(
+    (a, b) => b - a,
+  );
+  const activeYear = historicalYear || String(importYears[0] ?? '');
+  const destinationEvents =
+    mode === 'current'
+      ? currentEvents
+      : archivedEvents.filter((event) => String(editionYear(event)) === activeYear);
+  // O destino nunca é escolhido automaticamente pelo nome do arquivo.
+  const selectedEvent = events.find((event) => event.id === eventId) ?? null;
   const summary = preview ? previewSummary(preview.rows) : null;
   const visibleRows = useMemo(() => {
     if (!preview) return [];
@@ -180,7 +204,25 @@ export default function ImportPage() {
     return preview.rows.filter((row) => rowStatus(row) === filter);
   }, [preview, filter]);
 
-  async function readFile(file: File, overrideEventName?: 'Natal' | 'Réveillon') {
+  /**
+   * Contexto da edição escolhida pelo usuário. O parser recebe preço, ano e
+   * status da edição; ele não escolhe a edição pelo nome do arquivo.
+   */
+  function editionImportOptions(event: (typeof events)[number] | null) {
+    return {
+      // O nome exibido é o da edição concreta; nunca inferir apenas "Natal" ou
+      // "Réveillon" a partir do nome do arquivo. Tipos novos funcionam igual.
+      eventName: event?.name ?? 'Evento',
+      // A identidade é escopada pelo id da edição, não pelo nome do tipo:
+      // Natal 2025 e Natal 2026 compartilham o nome e não podem colidir.
+      eventId: event?.id,
+      adultPriceCents: event?.adultPriceCents,
+      childPriceCents: event?.childPriceCents,
+      isHistoricalImport: mode === 'historical',
+    };
+  }
+
+  async function readFile(file: File) {
     setError('');
     setResult(null);
     if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
@@ -212,19 +254,28 @@ export default function ImportPage() {
       return;
     }
     if (!data) return;
+    if (!selectedEvent) {
+      setError('Selecione a edição de destino antes de enviar a planilha.');
+      return;
+    }
     setIdempotencyKey(crypto.randomUUID());
     try {
       const arrayBuffer = await file.arrayBuffer();
-      const index = buildExistingImportIndex(data.reservations, data.employees);
-      const parsed = parseImportSheet(arrayBuffer, file.name, index, {
-        eventName: overrideEventName,
-      });
+      const index = buildExistingImportIndex(
+        data.reservations,
+        data.employees,
+        data.legacyFinancials,
+      );
+      const parsed = parseImportSheet(
+        arrayBuffer,
+        file.name,
+        index,
+        editionImportOptions(selectedEvent),
+      );
       setBuffer(arrayBuffer);
       setPreview(parsed);
       setFilter('all');
       setOverrides({});
-      const event = events.find((item) => item.name === parsed.eventName) ?? events[0];
-      setEventId(event?.id ?? '');
       if (parsed.rows.length === 0) {
         setError('Nenhuma linha de reserva foi reconhecida na primeira aba do arquivo.');
       }
@@ -238,31 +289,41 @@ export default function ImportPage() {
     }
   }
 
-  async function changeEvent(nextEventId: string) {
-    setEventId(nextEventId);
-    if (!preview || !buffer) return;
-    const event = events.find((item) => item.id === nextEventId);
-    if (!event) return;
-    try {
-      const index = buildExistingImportIndex(data?.reservations ?? [], data?.employees ?? []);
-      const parsed = parseImportSheet(buffer, preview.fileName, index, {
-        eventName: event.name as 'Natal' | 'Réveillon',
-        columnOverrides: overrides,
-      });
-      setPreview(parsed);
-      setFilter('all');
-    } catch {
-      notify('Não foi possível reaplicar o evento à pré-visualização.', 'error');
-    }
+  function resetFile() {
+    setBuffer(null);
+    setPreview(null);
+    setResult(null);
+    setFilter('all');
+    setOverrides({});
+    setIdempotencyKey(crypto.randomUUID());
+    if (inputRef.current) inputRef.current.value = '';
+  }
+
+  function chooseMode(nextMode: ImportMode) {
+    setMode(nextMode);
+    setEventId('');
+    setError('');
+    resetFile();
+  }
+
+  function changeYear(nextYear: string) {
+    setHistoricalYear(nextYear);
+    setEventId('');
+    setError('');
+    resetFile();
   }
 
   async function applyMapping(nextOverrides: Record<string, number>) {
     setOverrides(nextOverrides);
-    if (!buffer || !preview) return;
+    if (!buffer || !preview || !selectedEvent) return;
     try {
-      const index = buildExistingImportIndex(data?.reservations ?? [], data?.employees ?? []);
+      const index = buildExistingImportIndex(
+        data?.reservations ?? [],
+        data?.employees ?? [],
+        data?.legacyFinancials ?? [],
+      );
       const parsed = parseImportSheet(buffer, preview.fileName, index, {
-        eventName: (selectedEvent?.name as 'Natal' | 'Réveillon') ?? preview.eventName,
+        ...editionImportOptions(selectedEvent),
         columnOverrides: nextOverrides,
       });
       setPreview(parsed);
@@ -323,6 +384,7 @@ export default function ImportPage() {
         fileName: preview.fileName,
         eventId: selectedEvent.id,
         idempotencyKey,
+        isHistoricalImport: mode === 'historical',
         rows: rows.map((row) => ({
           rowNumber: row.rowNumber,
           sheetName: row.sheetName,
@@ -340,6 +402,7 @@ export default function ImportPage() {
           notes: row.notes,
           waitlist: row.waitlist,
           flags: row.flags,
+          sourceRaw: row.sourceRaw ?? null,
         })),
         skippedRows: preview.skippedRows + (preview.rows.length - rows.length),
         reviewRows: summary?.review ?? 0,
@@ -368,14 +431,8 @@ export default function ImportPage() {
   }
 
   function reset() {
-    setBuffer(null);
-    setPreview(null);
-    setResult(null);
+    resetFile();
     setError('');
-    setFilter('all');
-    setOverrides({});
-    setIdempotencyKey(crypto.randomUUID());
-    if (inputRef.current) inputRef.current.value = '';
   }
 
   if (!data) {
@@ -406,47 +463,185 @@ export default function ImportPage() {
 
       {!preview && (
         <>
-          <div
-            className={`panel p-6 md:p-10 text-center border-dashed transition ${
-              dragging ? 'border-gold bg-surface-raised' : ''
-            }`}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              const file = event.dataTransfer.files?.[0];
-              if (file) void readFile(file);
-            }}
-          >
-            <span className="h-14 w-14 rounded-2xl bg-surface-soft text-gold inline-flex items-center justify-center">
-              <UploadCloud size={24} />
-            </span>
-            <h2 className="text-lg font-semibold mt-4">Arraste a planilha ou selecione um arquivo</h2>
-            <p className="text-xs text-muted mt-2 max-w-xl mx-auto leading-relaxed">
-              Aceita .xlsx, .xls e .csv. O evento é detectado pelo nome do arquivo (Réveillon quando
-              contém “reveillon”; caso contrário, Natal) e pode ser corrigido antes de confirmar.
-            </p>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
+          <section className="mb-4">
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <div className="eyebrow">PASSO 1</div>
+                <h2 className="font-semibold mt-1">Tipo de importação</h2>
+              </div>
+              <p className="text-[10px] text-faint">O destino escolhido define o modo.</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <button
+                type="button"
+                aria-pressed={mode === 'current'}
+                onClick={() => chooseMode('current')}
+                disabled={currentEvents.length === 0}
+                className={`min-w-0 rounded-[14px] border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  mode === 'current'
+                    ? 'border-gold bg-gold-soft'
+                    : 'border-line-strong bg-surface hover:bg-surface-soft'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <CalendarDays size={16} className="text-gold" /> Importação atual
+                </span>
+                <span className="mt-2 block text-xs leading-relaxed text-muted">
+                  Importar ou atualizar reservas dos eventos do período operacional atual.
+                </span>
+                <span className="mt-3 block text-[10px] text-faint">
+                  {currentEvents.length === 0
+                    ? 'Nenhuma edição no período atual'
+                    : `${currentEvents.length} edição(ões) disponível(is)`}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'historical'}
+                onClick={() => chooseMode('historical')}
+                disabled={importYears.length === 0}
+                className={`min-w-0 rounded-[14px] border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  mode === 'historical'
+                    ? 'border-gold bg-gold-soft'
+                    : 'border-line-strong bg-surface hover:bg-surface-soft'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <History size={16} className="text-gold" /> Importação histórica
+                </span>
+                <span className="mt-2 block text-xs leading-relaxed text-muted">
+                  Carregar dados de edições anteriores para consultas e comparações.
+                </span>
+                <span className="mt-3 block text-[10px] text-faint">
+                  {importYears.length === 0
+                    ? 'Nenhuma edição histórica disponível'
+                    : `Anos disponíveis: ${importYears.join(', ')}`}
+                </span>
+              </button>
+            </div>
+          </section>
+
+          {mode === 'historical' && importYears.length > 0 && (
+            <section className="panel mb-4 p-4">
+              <div className="eyebrow">PASSO 2</div>
+              <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-semibold">Selecionar ano</h2>
+                  <p className="mt-1 text-xs text-muted">
+                    Depois do ano, escolha a edição disponível para importar.
+                  </p>
+                </div>
+                <select
+                  className="field !w-auto !py-2 text-xs"
+                  value={activeYear}
+                  onChange={(event) => changeYear(event.target.value)}
+                  aria-label="Selecionar ano da importação histórica"
+                >
+                  {importYears.map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </section>
+          )}
+
+          {(mode === 'current' || importYears.length > 0) && (
+            <section className="panel mb-4 p-4">
+              <div className="eyebrow">{mode === 'historical' ? 'PASSO 3' : 'PASSO 2'}</div>
+              <h2 className="font-semibold mt-1">Selecionar edição de destino</h2>
+              <p className="mt-1 text-xs text-muted">
+                {mode === 'historical'
+                  ? `Edições de ${activeYear} disponíveis para importação.`
+                  : 'Apenas edições do período atual aparecem aqui.'}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {destinationEvents.map((event) => (
+                  <button
+                    key={event.id}
+                    type="button"
+                    onClick={() => {
+                      setEventId(event.id);
+                      setError('');
+                    }}
+                    aria-pressed={selectedEvent?.id === event.id}
+                    className={`rounded-full border px-3 py-1.5 text-[11px] transition ${
+                      selectedEvent?.id === event.id
+                        ? 'border-gold bg-gold-soft text-ink font-semibold'
+                        : 'border-line-strong bg-surface text-ink-soft hover:bg-surface-soft'
+                    }`}
+                  >
+                    {eventLabel(event)}
+                  </button>
+                ))}
+                {destinationEvents.length === 0 && (
+                  <span className="text-xs text-faint">Nenhuma edição disponível neste recorte.</span>
+                )}
+              </div>
+            </section>
+          )}
+
+          {selectedEvent ? (
+            <div
+              className={`panel p-6 md:p-8 border-dashed transition ${
+                dragging ? 'border-gold bg-surface-raised' : ''
+              }`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                const file = event.dataTransfer.files?.[0];
                 if (file) void readFile(file);
               }}
-            />
-            <button
-              className="btn-primary mt-5 inline-flex items-center gap-2"
-              onClick={() => inputRef.current?.click()}
             >
-              <FileSpreadsheet size={15} /> Selecionar planilha
-            </button>
-          </div>
+              <div className="mx-auto mb-5 flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-soft px-3 py-2 text-[11px]">
+                <span className="text-faint">Destino</span>
+                <span className="font-semibold text-ink">
+                  {mode === 'historical' ? 'Histórica · ' : 'Atual · '}
+                  {eventLabel(selectedEvent)}
+                </span>
+              </div>
+              <div className="text-center">
+                <span className="h-14 w-14 rounded-2xl bg-surface-soft text-gold inline-flex items-center justify-center">
+                  <UploadCloud size={24} />
+                </span>
+                <h2 className="text-lg font-semibold mt-4">
+                  Arraste a planilha ou selecione um arquivo
+                </h2>
+                <p className="text-xs text-muted mt-2 max-w-xl mx-auto leading-relaxed">
+                  Aceita .xlsx, .xls e .csv. O destino é exibido acima. O nome do arquivo não
+                  define a edição nem o preço.
+                </p>
+              </div>
+              <input
+                ref={inputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void readFile(file);
+                }}
+              />
+              <div className="mt-5 flex justify-center">
+                <button
+                  className="btn-primary inline-flex items-center gap-2"
+                  onClick={() => inputRef.current?.click()}
+                >
+                  <FileSpreadsheet size={15} /> Selecionar planilha
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="panel p-6 text-center text-xs text-muted">
+              Selecione a edição de destino para enviar a planilha.
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
             <div className="panel p-5">
@@ -478,30 +673,27 @@ export default function ImportPage() {
 
       {preview && summary && (
         <>
-          <div className="panel p-4 mb-4 grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="text-[10px] font-semibold text-muted block mb-1.5">
-                Evento de destino
-              </label>
-              <select
-                className="field"
-                value={selectedEvent?.id ?? ''}
-                onChange={(event) => void changeEvent(event.target.value)}
-              >
-                {events.map((event) => (
-                  <option key={event.id} value={event.id}>
-                    {event.name} · {event.slug}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[10px] text-faint mt-1.5">
-                Detectado no arquivo: <b>{preview.eventName}</b>
+          <div className="panel p-4 mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="eyebrow">DESTINO DA IMPORTAÇÃO</div>
+              <h2 className="font-semibold mt-1">
+                {selectedEvent ? eventLabel(selectedEvent) : 'Sem destino'}
+              </h2>
+              <p className="text-xs text-muted mt-1">
+                {mode === 'historical' ? 'Importação histórica' : 'Importação atual'} ·{' '}
+                {selectedEvent?.editionYear ?? '—'} · {preview.fileName}
+              </p>
+              <p className="text-[10px] text-faint mt-1">
+                Detectado no arquivo: <b>{preview.eventName}</b>. O arquivo não define o evento.
+              </p>
+              <p className="text-[10px] text-faint mt-1 leading-relaxed">
+                Linhas sem funcionário ficam sem vínculo. Nomes fora do cadastro são sinalizados
+                para revisão manual.
               </p>
             </div>
-            <div className="text-[10px] text-faint self-end pb-1 leading-relaxed">
-              Linhas sem funcionário ficam sem vínculo (não são atribuídas a ninguém por
-              suposição). Nomes fora do cadastro são sinalizados para revisão manual.
-            </div>
+            <button className="btn-quiet !py-2 text-xs" onClick={reset}>
+              Trocar destino
+            </button>
           </div>
 
           <details className="panel p-4 mb-4">

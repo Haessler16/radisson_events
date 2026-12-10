@@ -4,6 +4,7 @@ out/
 build/
 dist/
 coverage/
+docs/data/
 
 .env
 .env.local

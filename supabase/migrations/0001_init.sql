@@ -236,7 +236,7 @@ insert into public.events
   (id, slug, name, event_date, adult_price_cents, child_price_cents, courtesy_free)
 values
   ('11111111-1111-4111-8111-111111111111', 'natal-2026', 'Natal', '2026-12-24', 89650, 44825, true),
-  ('22222222-2222-4222-8222-222222222222', 'reveillon-2027', 'Réveillon', '2026-12-31', 108900, 54450, true)
+  ('22222222-2222-4222-8222-222222222222', 'reveillon-2026', 'Réveillon', '2026-12-31', 108900, 54450, true)
 on conflict (id) do update set
   slug = excluded.slug,
   name = excluded.name,

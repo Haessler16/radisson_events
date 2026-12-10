@@ -168,6 +168,34 @@ test('reserva histórica preserva total original mesmo com tabela atual diferent
   assert.equal(view.balanceCents, 117156);
   assert.equal(view.status, 'Pagamento parcial');
   assert.equal(view.isHistorical, true);
+  assert.equal(view.legacyPaidCents, null);
+
+  const legacy = {
+    reservationId: reservation.id,
+    totalCents: 234312,
+    paidCents: 117156,
+    dueCents: 117156,
+    quality: 'complete' as const,
+    sourceFile: 'natal.xlsx',
+    sourceSheet: 'Natal',
+    sourceRow: 7,
+    note: '',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  // A planilha informou valores, mas não há recebimento operacional.
+  const onlyInformed = buildReservationView(reservation, [], event, undefined, legacy);
+  assert.equal(onlyInformed.paidCents, 0);
+  assert.equal(onlyInformed.status, 'Aguardando pagamento');
+  assert.equal(onlyInformed.legacyPaidCents, 117156);
+  assert.equal(onlyInformed.legacyDueCents, 117156);
+  assert.equal(onlyInformed.legacyQuality, 'complete');
+
+  // Com pagamento real, os dois valores ficam separados.
+  const both = buildReservationView(reservation, [payment], event, undefined, legacy);
+  assert.equal(both.paidCents, 117156);
+  assert.equal(both.legacyPaidCents, 117156);
 });
 
 test('formata valores em reais a partir de centavos', () => {

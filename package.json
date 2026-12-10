@@ -9,8 +9,14 @@
     "lint": "next lint",
     "lint:fix": "next lint --fix",
     "db:push": "npx supabase db push",
+    "db:studio": "npx supabase studio",
+    "db:start": "npx supabase start",
+    "db:stop": "npx supabase stop",
+    "db:status": "npx supabase status",
+    "db:migrate": "npx supabase migration up",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "import:historico": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/import-historico.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -29,6 +35,8 @@
   },
   "devDependencies": {
     "autoprefixer": "^10.4.20",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "^15.5.29",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2"

@@ -125,8 +125,19 @@ test('1-2. primeira importação cria; reimportar o mesmo Excel fica sem altera�
     );
     assert.ok(reservation);
     assert.equal(reservation.totalCents, 224125);
-    assert.equal(reservation.paidCents, 100000);
-    assert.equal(snapshot.payments.filter((p) => p.reservationId === reservation.id).length, 1);
+    // Nenhum pagamento é fabricado a partir do agregado da planilha.
+    assert.equal(reservation.paidCents, 0);
+    assert.equal(snapshot.payments.filter((p) => p.reservationId === reservation.id).length, 0);
+
+    const legacy = snapshot.legacyFinancials.find(
+      (record) => record.reservationId === reservation.id,
+    );
+    assert.ok(legacy);
+    assert.equal(legacy.totalCents, 224125);
+    assert.equal(legacy.paidCents, 100000);
+    assert.equal(legacy.dueCents, 124125);
+    assert.equal(legacy.quality, 'complete');
+    assert.equal(legacy.sourceFile, 'RESERVAS NATAL 2026.xlsx');
 
     const second = await commit(store, eventId, actor, [importRow()]);
     assert.equal(second.imported, 0);
@@ -141,6 +152,11 @@ test('1-2. primeira importação cria; reimportar o mesmo Excel fica sem altera�
     );
     assert.equal(
       snapshot.payments.filter((p) => p.reservationId === reservation.id).length,
+      0,
+    );
+    assert.equal(
+      snapshot.legacyFinancials.filter((record) => record.reservationId === reservation.id)
+        .length,
       1,
     );
   });
@@ -160,13 +176,18 @@ test('preço histórico já sinalizado não vira atualização falsa ao reimport
     await commit(store, eventId, actor, [historical]);
 
     const snapshot = await store.snapshot();
-    const index = buildExistingImportIndex(snapshot.reservations, snapshot.employees);
+    const index = buildExistingImportIndex(
+      snapshot.reservations,
+      snapshot.employees,
+      snapshot.legacyFinancials,
+    );
     const preview = parseImportSheet(
       workbookWithData([
         [1, '', 'Cliente Importação Um', 0, 0, 2, 'SIM', 2000, 800, 1200, '900000001', '(43) 8416-6734', 'Leandro'],
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.ok(preview.rows[0].flags.includes('historical_price_differs_from_current'));
     assert.equal(preview.rows[0].action, 'unchanged');
@@ -186,6 +207,7 @@ test('sem código, identidade usa fila física + nome e bloqueia reutilização 
       guestName: 'Cliente Sem Codigo Um',
       bookingCode: '',
       notes: '',
+      flags: ['reserva_sem_codigo'],
     });
     const second = importRow({
       rowNumber: 7,
@@ -197,6 +219,7 @@ test('sem código, identidade usa fila física + nome e bloqueia reutilização 
       totalCents: 179300,
       paidCents: 0,
       legacyDueCents: 179300,
+      flags: ['reserva_sem_codigo', 'telefone_vazio'],
     });
     await commit(store, eventId, actor, [first, second]);
 
@@ -236,7 +259,11 @@ test('sem código, identidade usa fila física + nome e bloqueia reutilização 
       false,
     );
 
-    const index = buildExistingImportIndex(snapshot.reservations, snapshot.employees);
+    const index = buildExistingImportIndex(
+      snapshot.reservations,
+      snapshot.employees,
+      snapshot.legacyFinancials,
+    );
     const preview = parseImportSheet(
       workbookWithData([
         [1, '', 'Cliente Sem Codigo Um', 0, 1, 2, 'SIM', 2241.25, 1000, 1241.25, '', '(41) 90000-0000', 'Leandro'],
@@ -244,6 +271,7 @@ test('sem código, identidade usa fila física + nome e bloqueia reutilização 
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.equal(preview.rows[0].rowNumber, 6);
     assert.equal(preview.rows[0].action, 'unchanged');
@@ -275,8 +303,13 @@ test('3-6. versão modificada atualiza telefone e observações sem tocar em pag
     assert.equal(reservation.phone, '(41) 99999-0000');
     assert.equal(reservation.notes, 'Observação revisada');
     assert.equal(reservation.totalCents, 224125);
-    assert.equal(reservation.paidCents, 100000);
-    assert.equal(snapshot.payments.filter((p) => p.reservationId === reservation.id).length, 1);
+    assert.equal(reservation.paidCents, 0);
+    assert.equal(snapshot.payments.filter((p) => p.reservationId === reservation.id).length, 0);
+    assert.equal(
+      snapshot.legacyFinancials.find((record) => record.reservationId === reservation.id)
+        ?.paidCents,
+      100000,
+    );
   });
 });
 
@@ -354,14 +387,14 @@ test('8. mudança do valor pago não altera pagamentos e exige revisão', async 
     const after = await store.snapshot();
     assert.equal(
       after.payments.filter((p) => p.reservationId === reservation.id).length,
-      1,
-    );
-    assert.equal(
-      after.payments.find((p) => p.reservationId === reservation.id)?.amountCents,
-      100000,
+      0,
     );
     assert.equal(
       after.reservations.find((item) => item.id === reservation.id)?.paidCents,
+      0,
+    );
+    assert.equal(
+      after.legacyFinancials.find((record) => record.reservationId === reservation.id)?.paidCents,
       100000,
     );
   });
@@ -457,6 +490,12 @@ test('12. duas importações simultâneas mantêm consistência', async () => {
     assert.equal(reservations.length, 1);
     assert.equal(
       snapshot.payments.filter((p) => p.reservationId === reservations[0].id).length,
+      0,
+    );
+    assert.equal(
+      snapshot.legacyFinancials.filter(
+        (record) => record.reservationId === reservations[0].id,
+      ).length,
       1,
     );
   });
@@ -480,6 +519,12 @@ test('13. mesma chave de idempotência devolve o resultado anterior', async () =
     assert.equal(reservations.length, 1);
     assert.equal(
       snapshot.payments.filter((p) => p.reservationId === reservations[0].id).length,
+      0,
+    );
+    assert.equal(
+      snapshot.legacyFinancials.filter(
+        (record) => record.reservationId === reservations[0].id,
+      ).length,
       1,
     );
   });
@@ -522,7 +567,11 @@ test('pré-visualização diferencia criar, atualizar, sem alterações e confli
   await withStore(async ({ store, eventId, actor }) => {
     await commit(store, eventId, actor, [importRow()]);
     const snapshot = await store.snapshot();
-    const index = buildExistingImportIndex(snapshot.reservations, snapshot.employees);
+    const index = buildExistingImportIndex(
+      snapshot.reservations,
+      snapshot.employees,
+      snapshot.legacyFinancials,
+    );
 
     const unchanged = parseImportSheet(
       workbookWithData([
@@ -530,6 +579,7 @@ test('pré-visualização diferencia criar, atualizar, sem alterações e confli
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.equal(unchanged.rows[0].rowNumber, 6);
     assert.equal(unchanged.rows[0].action, 'unchanged');
@@ -541,6 +591,7 @@ test('pré-visualização diferencia criar, atualizar, sem alterações e confli
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.equal(update.rows[0].action, 'update');
     assert.equal(update.rows[0].selected, true);
@@ -551,6 +602,7 @@ test('pré-visualização diferencia criar, atualizar, sem alterações e confli
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.equal(conflict.rows[0].action, 'conflict');
     assert.equal(conflict.rows[0].selected, false);
@@ -565,8 +617,44 @@ test('pré-visualização diferencia criar, atualizar, sem alterações e confli
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
+      { eventId },
     );
     assert.equal(created.rows[0].rowNumber, 9);
     assert.equal(created.rows[0].action, 'create');
+  });
+});
+
+test('importação histórica guarda valores legados com qualidade e não cria pagamento', async () => {
+  await withStore(async ({ store, eventId, actor }) => {
+    const result = await commit(store, eventId, actor, [
+      importRow({ paidCents: 300000 }),
+    ]);
+    assert.equal(result.imported, 1);
+
+    const snapshot = await store.snapshot();
+    const reservation = snapshot.reservations.find(
+      (item) => item.guestName === 'Cliente Importação Um',
+    );
+    assert.ok(reservation);
+
+    // Pagamento agregado da planilha nunca vira transação.
+    assert.equal(
+      snapshot.payments.filter((payment) => payment.reservationId === reservation.id).length,
+      0,
+    );
+
+    const legacy = snapshot.legacyFinancials.find(
+      (record) => record.reservationId === reservation.id,
+    );
+    assert.ok(legacy);
+    assert.equal(legacy.totalCents, 224125);
+    assert.equal(legacy.paidCents, 300000);
+    assert.equal(legacy.dueCents, 124125);
+    // Pago maior que o total: fica visível para revisão, sem ajuste automático.
+    assert.equal(legacy.quality, 'review');
+    assert.equal(legacy.sourceFile, 'RESERVAS NATAL 2026.xlsx');
+    assert.equal(legacy.sourceSheet, 'Natal');
+    assert.equal(legacy.sourceRow, 6);
+    assert.equal(reservation.paidCents, 0);
   });
 });

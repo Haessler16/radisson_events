@@ -42,22 +42,52 @@ export class SupabaseRest {
 
   private async request<T>(
     path: string,
-    init: RequestInit & { prefer?: string } = {},
+    init: RequestInit & { prefer?: string; quiet?: boolean } = {},
   ): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        ...this.headers,
-        ...(init.prefer ? { Prefer: init.prefer } : {}),
-        ...(init.headers ?? {}),
-      },
-      cache: 'no-store',
-    });
-    const text = await response.text();
+    const { prefer, quiet, ...rest } = init;
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+        ...rest,
+        headers: {
+          ...this.headers,
+          ...(prefer ? { Prefer: prefer } : {}),
+          ...(rest.headers ?? {}),
+        },
+        cache: 'no-store',
+      });
+    } catch (error) {
+      // Falha de rede/DNS/TLS (ex.: ENOTFOUND, ECONNREFUSED) não é um erro de
+      // programação: vira 503 controlado para o cliente e log conciso no server.
+      const cause = (error as { cause?: { code?: string } }).cause;
+      console.error('[supabase] falha de conexão', {
+        path: path.split('?')[0],
+        code: cause?.code ?? (error instanceof Error ? error.name : 'unknown'),
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw new AppError(
+        'Não foi possível conectar ao banco de dados. Verifique a conectividade e a URL do Supabase.',
+        503,
+      );
+    }
+
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw new AppError('Resposta inválida do banco de dados.', 502);
+    }
+
     if (!response.ok) {
       // O detalhe do PostgREST pode conter nomes de políticas/colunas. Ele fica
-      // apenas no log interno; a resposta pública é genérica.
-      console.error('[supabase] requisição recusada', { status: response.status });
+      // apenas no log interno; a resposta pública é genérica. Consultas
+      // opcionais silenciam o log e tratam a ausência da tabela no caller.
+      if (!quiet) {
+        console.error('[supabase] requisição recusada', {
+          status: response.status,
+          path: path.split('?')[0],
+        });
+      }
       const forbidden = response.status === 401 || response.status === 403;
       throw new AppError(
         forbidden
@@ -67,11 +97,19 @@ export class SupabaseRest {
       );
     }
     if (!text) return undefined as T;
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new AppError('Resposta inválida do banco de dados.', 502);
+    }
   }
 
-  select<T>(table: string, query = 'select=*'): Promise<T[]> {
-    return this.request<T[]>(`/${table}?${query}`);
+  select<T>(
+    table: string,
+    query = 'select=*',
+    options: { quiet?: boolean } = {},
+  ): Promise<T[]> {
+    return this.request<T[]>(`/${table}?${query}`, { quiet: options.quiet });
   }
 
   insert<T>(table: string, rows: unknown | unknown[], prefer = 'return=representation'): Promise<T[]> {
@@ -83,7 +121,12 @@ export class SupabaseRest {
   }
 
   upsert<T>(table: string, rows: unknown | unknown[]): Promise<T[]> {
-    return this.request<T[]>(`/${table}?on_conflict=id`, {
+    return this.upsertOn<T>(table, rows, ['id']);
+  }
+
+  /** Upsert idempotente por uma chave de conflito explícita (ex.: evento + dia). */
+  upsertOn<T>(table: string, rows: unknown | unknown[], onConflict: string[]): Promise<T[]> {
+    return this.request<T[]>(`/${table}?on_conflict=${onConflict.join(',')}`, {
       method: 'POST',
       body: JSON.stringify(rows),
       prefer: 'return=representation,resolution=merge-duplicates',

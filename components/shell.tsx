@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BookOpen,
   CalendarDays,
+  ChartNoAxesCombined,
   FolderSync,
   History,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import { ThemeToggle } from './ui/theme-toggle';
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reservas', label: 'Reservas', icon: CalendarDays },
+  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined },
   { href: '/informacoes', label: 'Informações', icon: BookOpen },
   { href: '/funcionarios', label: 'Funcionários', icon: Users },
   { href: '/importar', label: 'Importar planilha', icon: Upload },

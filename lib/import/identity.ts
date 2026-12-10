@@ -182,13 +182,15 @@ export function financialConflicts(
     );
   }
 
-  if (
-    row.paidCents !== null &&
-    snapshot.paidCents !== null &&
-    row.paidCents !== snapshot.paidCents
-  ) {
+  // A comparação inclui a transição desconhecido <-> numérico. Antes, um valor
+  // que saía de "não informado" para um número (ou o contrário) passava sem
+  // conflito e a reimportação podia alterar o significado financeiro em
+  // silêncio. Qualquer mudança exige revisão manual.
+  if (row.paidCents !== snapshot.paidCents) {
+    const before = snapshot.paidCents === null ? 'não informado' : cents(snapshot.paidCents);
+    const after = row.paidCents === null ? 'não informado' : cents(row.paidCents);
     conflicts.push(
-      `Valor pago informado (${cents(row.paidCents)}) difere dos pagamentos registrados (${cents(snapshot.paidCents)}).`,
+      `Valor pago informado (${after}) difere do valor atual (${before}).`,
     );
   }
 

@@ -24,12 +24,48 @@ export type ImportRowAction =
   | 'duplicate'
   | 'conflict';
 
+/**
+ * Células originais da linha da planilha. Preservadas para auditoria mesmo
+ * quando a coluna não é reconhecida ou o valor é normalizado (p. ex. SIM/NÃO).
+ */
+export type ImportSourceRaw = {
+  /** Colunas do cabeçalho detectado (ou vazio quando não houve cabeçalho). */
+  headers: string[];
+  /** Todas as células da linha, na ordem física da planilha. */
+  row: string[];
+  /** Colunas não mapeadas, indexadas pelo título ou pela letra da coluna. */
+  extra: Record<string, string>;
+  /** Texto original de "Com Hospedagem" (ex.: "SIM", "NÃO", vazio). */
+  stayRaw: string;
+};
+
 export type ImportRowReport = {
   rowNumber: number;
   guestName: string;
   reason: string;
 };
 
+export type EventStatus = 'planning' | 'open' | 'closed' | 'archived';
+
+/**
+ * Tipo comercial de evento (Natal, Réveillon, Dia das Mães...).
+ * A edição concreta continua em `events`; o tipo não carrega preço nem data.
+ */
+export type EventTypeRecord = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  active: boolean;
+  createdAt: string;
+};
+
+/**
+ * `events` representa uma edição concreta. `eventTypeId`, `editionYear`,
+ * `status` e `description` são opcionais apenas para compatibilidade com
+ * dados/mocks antigos; os stores e mappers sempre os preenchem.
+ * `editionYear` é explícito e nunca derivado de `eventDate`.
+ */
 export type EventRecord = {
   id: string;
   slug: string;
@@ -39,6 +75,15 @@ export type EventRecord = {
   childPriceCents: number;
   courtesyFree: boolean;
   createdAt: string;
+  eventTypeId?: string | null;
+  editionYear?: number | null;
+  status?: EventStatus;
+  description?: string | null;
+  /**
+   * Faz parte do período operacional atual. Não é derivado do ano: várias
+   * edições (Natal 2026, Réveillon 2026) podem estar no mesmo período.
+   */
+  isCurrentPeriod?: boolean;
 };
 
 export type EmployeeRecord = {
@@ -73,6 +118,8 @@ export type ReservationRecord = {
   canceledAt: string | null;
   canceledReason: string | null;
   dataQualityFlags: string[];
+  /** Linha original da planilha (proveniência), quando veio de importação. */
+  sourceRaw?: ImportSourceRaw | null;
   createdByEmployeeId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -87,6 +134,44 @@ export type PaymentRecord = {
   note: string;
   origin: PaymentOrigin;
   createdByEmployeeId: string | null;
+  createdAt: string;
+};
+
+export type LegacyFinancialQuality = 'complete' | 'partial' | 'unknown' | 'review';
+
+/**
+ * Valores financeiros herdados da planilha, guardados separadamente de
+ * `payments`. Não são transações: são o agregado informado pela fonte, com a
+ * sua proveniência. Nunca devem ser somados de novo aos pagamentos reais.
+ */
+export type LegacyFinancialRecord = {
+  reservationId: string;
+  totalCents: number | null;
+  paidCents: number | null;
+  dueCents: number | null;
+  quality: LegacyFinancialQuality;
+  sourceFile: string | null;
+  sourceSheet: string | null;
+  sourceRow: number | null;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EventMetricSnapshotRecord = {
+  id: string;
+  eventId: string;
+  /** Data local (AAAA-MM-DD) do snapshot. */
+  snapshotDate: string;
+  reservationsCount: number;
+  adultsCount: number;
+  childrenCount: number;
+  courtesyCount: number;
+  guestsCount: number;
+  soldCents: number;
+  receivedCents: number | null;
+  pendingCents: number | null;
+  financialQuality: LegacyFinancialQuality;
   createdAt: string;
 };
 
@@ -153,10 +238,18 @@ export type ReservationView = ReservationRecord & {
   guestsTotal: number;
   paymentCount: number;
   lastPaymentAt: string | null;
+  /** Valores informados na planilha histórica. Não são recebimentos. */
+  legacyTotalCents: number | null;
+  legacyPaidCents: number | null;
+  legacyDueCents: number | null;
+  legacyQuality: LegacyFinancialQuality | null;
 };
 
 export type DataSnapshot = {
   events: EventRecord[];
+  eventTypes: EventTypeRecord[];
+  legacyFinancials: LegacyFinancialRecord[];
+  metricSnapshots: EventMetricSnapshotRecord[];
   employees: EmployeeRecord[];
   reservations: ReservationView[];
   payments: PaymentRecord[];
@@ -192,6 +285,8 @@ export type ImportRowPayload = {
   notes: string;
   waitlist: boolean;
   flags: string[];
+  /** Células originais da planilha, preservadas para auditoria. */
+  sourceRaw?: ImportSourceRaw | null;
   /** Calculado na pré-visualização; não é usado como autoridade no backend. */
   action?: ImportRowAction;
 };
@@ -207,6 +302,11 @@ export type ImportCommitInput = {
   eventId: string;
   /** Obrigatório na API; opcional em chamadas internas/testes. */
   idempotencyKey?: string;
+  /**
+   * Permissão explícita para importar resultados históricos. O servidor só
+   * aceita `true` quando a edição de destino está `archived`.
+   */
+  isHistoricalImport?: boolean;
   rows: ImportRowPayload[];
   skippedRows: number;
   reviewRows: number;

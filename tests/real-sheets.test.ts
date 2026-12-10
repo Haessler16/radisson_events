@@ -124,7 +124,7 @@ test(
 
   const divergent = preview.rows.find((row) => row.guestName === 'Sarah Sztulman');
   assert.ok(divergent?.flags.includes('saldo_divergente'));
-  assert.equal(divergent?.legacyDueCents, null);
+  assert.equal(divergent?.legacyDueCents, 108_900);
   },
 );
 

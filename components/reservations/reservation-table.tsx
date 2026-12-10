@@ -95,19 +95,50 @@ export function ReservationTable({
                   )}
                 </td>
                 <td className="whitespace-nowrap">
-                  <div>{formatMoney(reservation.paidCents)} recebido</div>
-                  <div className="text-[10px] text-faint">
-                    {formatMoney(reservation.balanceCents)} pendente
-                  </div>
-                  {reservation.creditCents > 0 && (
-                    <div className="text-[10px] text-emerald-700">
-                      crédito de {formatMoney(reservation.creditCents)}
-                    </div>
+                  {reservation.legacyQuality !== null ? (
+                    <>
+                      <div
+                        className="font-semibold"
+                        title={`Valor informado na planilha (${reservation.sourceFile ?? 'origem histórica'}). Não é um recebimento operacional.`}
+                      >
+                        {reservation.legacyPaidCents === null
+                          ? 'Pagamento não informado'
+                          : `${formatMoney(reservation.legacyPaidCents)} informado`}
+                      </div>
+                      <div className="text-[10px] text-faint">
+                        {reservation.legacyDueCents === null
+                          ? 'Saldo não informado na planilha'
+                          : `${formatMoney(reservation.legacyDueCents)} a receber (planilha)`}
+                      </div>
+                      <div className="text-[10px] text-faint">
+                        Recebido: {formatMoney(reservation.paidCents)}
+                      </div>
+                      {reservation.legacyQuality === 'review' && (
+                        <div className="text-[10px] text-amber-700">
+                          Revisar valores informados
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div>{formatMoney(reservation.paidCents)} recebido</div>
+                      <div className="text-[10px] text-faint">
+                        {formatMoney(reservation.balanceCents)} pendente
+                      </div>
+                      {reservation.creditCents > 0 && (
+                        <div className="text-[10px] text-emerald-700">
+                          crédito de {formatMoney(reservation.creditCents)}
+                        </div>
+                      )}
+                    </>
                   )}
                 </td>
                 <td>{reservation.employeeName}</td>
                 <td>
                   <StatusPill status={reservation.status} />
+                  {reservation.isHistorical && (
+                    <div className="text-[9px] text-faint mt-1">Pelo recebimento</div>
+                  )}
                 </td>
                 {onEdit && (
                   <td>

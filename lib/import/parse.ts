@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type { ImportRowAction, ImportRowPayload } from '../domain/types.ts';
+import type { ImportRowAction, ImportRowPayload, ImportSourceRaw } from '../domain/types.ts';
 import { findEmployeeByImportName } from '../domain/employees.ts';
 import {
   extractBookingCodes,
@@ -42,6 +42,7 @@ export type ImportPreviewRow = ImportRowPayload & {
 export type ImportPreview = {
   fileName: string;
   sheetName: string;
+  /** Nome da edição de destino (pode ser qualquer tipo de evento). */
   eventName: string;
   rows: ImportPreviewRow[];
   skippedRows: number;
@@ -72,15 +73,16 @@ export type MoneyCell = {
 
 const HEADER_LABELS = {
   name: /(nome|hospede|cliente|responsavel da reserva)/,
-  courtesy: /crianc/,
-  child: /crianc/,
-  adults: /adulto/,
+  courtesy: /(crianc|chd|child)/,
+  child: /(crianc|chd|child)/,
+  adults: /(adulto|adult)/,
   stay: /hospedagem/,
   total: /total/,
   paid: /(valor\s*pago|pago|pagamento)/,
-  due: /(a\s*cobrar|cobrar|saldo|pendente)/,
-  booking: /(observa|reserva|protocolo)/,
-  contact: /(contato|telefone|whatsapp|celular)/,
+  // "Valor a ser cobrado" é o título usado nas planilhas históricas.
+  due: /(a\s*ser\s*cobrado|a\s*cobrar|cobrar|saldo|pendente)/,
+  booking: /(observa|reserva|protocolo|rsv|rsva)/,
+  contact: /(contato|telefone|whatsapp|celular|e-?mail)/,
   employee: /(feita\s*por|funcionario|vendedor|corretor)/,
 };
 
@@ -89,12 +91,57 @@ function cellText(value: unknown): string {
   return String(value).trim();
 }
 
+function rawText(value: unknown): string {
+  // Preserva o conteúdo original para auditoria, com teto de tamanho para não
+  // permitir que uma célula enorme infle o corpo da importação.
+  const text = cellText(value);
+  return text.length > 300 ? `${text.slice(0, 297)}...` : text;
+}
+
+function columnName(index: number): string {
+  let value = index + 1;
+  let name = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+function buildSourceRaw(
+  row: unknown[],
+  headerCells: string[],
+  mappedColumns: Set<number>,
+  stayRaw: string,
+): ImportSourceRaw {
+  const cells = row.map(rawText);
+  const extra: Record<string, string> = {};
+  cells.forEach((value, index) => {
+    if (!value || mappedColumns.has(index)) return;
+    const key = headerCells[index] || columnName(index);
+    extra[key.slice(0, 200)] = value;
+  });
+  return {
+    headers: headerCells.map((cell) => cell.slice(0, 200)),
+    row: cells,
+    extra,
+    stayRaw: stayRaw.slice(0, 40),
+  };
+}
+
 function nonEmptyCount(row: unknown[]): number {
   return row.filter((cell) => cellText(cell) !== '').length;
 }
 
-export function detectEventName(fileName: string): 'Natal' | 'Réveillon' {
-  return /(reveillon|réveillon|ano novo)/i.test(fileName) ? 'Réveillon' : 'Natal';
+/**
+ * Nome sugerido pelo arquivo. A edição de destino continua sendo escolhida
+ * pelo usuário; este valor serve apenas como contexto/fallback.
+ */
+export function detectEventName(fileName: string): string {
+  if (/(reveillon|réveillon|ano novo)/i.test(fileName)) return 'Réveillon';
+  if (/natal/i.test(fileName)) return 'Natal';
+  return 'Evento';
 }
 
 export function parseMoneyCell(value: unknown): MoneyCell {
@@ -147,14 +194,16 @@ function buildMapping(header: string[]): Record<string, number> {
 
   const courtesy = header.findIndex((cell) => {
     const normalized = normalizeText(cell);
-    return /crianc/.test(normalized) && /(0|06|0 a 6|0 6|free|cortesia)/.test(normalized);
+    // "CHD FREE 0 A 6 ANOS" (histórico) e "Crianças 0–6" (atual).
+    return /(crianc|chd|child)/.test(normalized) && /(0\D*6|free|cortesia)/.test(normalized);
   });
   const child = header.findIndex((cell, index) => {
     const normalized = normalizeText(cell);
+    // "CHD 7 A 12 ANOS" (histórico) e "Crianças 7–12" (atual).
     return (
       index !== courtesy &&
-      /crianc/.test(normalized) &&
-      /(7|12|meia|pagante|50)/.test(normalized)
+      /(crianc|chd|child)/.test(normalized) &&
+      /(7\D*12|meia|pagante|50)/.test(normalized)
     );
   });
 
@@ -162,12 +211,12 @@ function buildMapping(header: string[]): Record<string, number> {
   mapping.child = child;
   mapping.adults = findColumn(header, HEADER_LABELS.adults);
   mapping.stay = findColumn(header, HEADER_LABELS.stay);
-  mapping.total = findColumn(header, /total/, /confirmado|geral|adulto|crianc/);
-  mapping.paid = findColumn(header, /(pago|pagamento)/, /a pagar/);
-  mapping.due = findColumn(header, /(a cobrar|cobrar|saldo|pendente)/);
-  mapping.booking = findColumn(header, /(observa|reserva|protocolo)/, /feita/);
-  mapping.contact = findColumn(header, /(contato|telefone|whatsapp|celular)/);
-  mapping.employee = findColumn(header, /(feita por|funcionario|vendedor|corretor)/);
+  mapping.total = findColumn(header, /total/, /confirmado|geral|adulto|crianc|chd/);
+  mapping.paid = findColumn(header, /(valor\s*pago|pago|pagamento)/, /a pagar/);
+  mapping.due = findColumn(header, /(a\s*ser\s*cobrado|a\s*cobrar|cobrar|saldo|pendente)/);
+  mapping.booking = findColumn(header, /(observa|reserva|protocolo|rsv|rsva)/, /feita/);
+  mapping.contact = findColumn(header, /(contato|telefone|whatsapp|celular|e-?mail)/);
+  mapping.employee = findColumn(header, /(feita\s*por|funcionario|vendedor|corretor)/);
   return mapping;
 }
 
@@ -210,8 +259,18 @@ export function parseImportSheet(
   fileName: string,
   existing: ExistingImportIndex,
   options: {
-    eventName?: 'Natal' | 'Réveillon';
+    eventName?: string;
+    /**
+     * Identificador único da edição de destino. Usado para escopar a identidade
+     * de importação. Sem ele, cai para `eventName` (compatibilidade), mas em um
+     * app com várias edições do mesmo tipo os callers DEVEM passar o id.
+     */
+    eventId?: string;
     columnOverrides?: Record<string, number>;
+    /** Preços da edição de destino, escolhida antes de processar o arquivo. */
+    adultPriceCents?: number;
+    childPriceCents?: number;
+    isHistoricalImport?: boolean;
   } = {},
 ): ImportPreview {
   if (buffer.byteLength === 0) throw new Error('O arquivo está vazio.');
@@ -263,6 +322,10 @@ export function parseImportSheet(
   }
 
   const eventName = options.eventName ?? detectEventName(fileName);
+  // A identidade de importação precisa ser escopada por EDIÇÃO, não pelo nome
+  // do tipo: "Natal 2025" e "Natal 2026" compartilham o nome "Natal" e não
+  // podem colidir em códigos/nomes+valores. O id é a chave estável.
+  const identityScope = options.eventId ?? eventName;
   let headerRow: number | null = null;
   let mapping: Record<string, number> = {};
 
@@ -291,12 +354,14 @@ export function parseImportSheet(
     employee: resolveColumn(mapping, 'employee', options.columnOverrides),
   };
 
+  const headerCells = headerRow === null ? [] : rows[headerRow].map((cell) => cellText(cell));
+  const mappedColumns = new Set(Object.values(columns).filter((index) => index >= 0));
+
   const previewRows: ImportPreviewRow[] = [];
   const warnings: string[] = [];
   let skippedRows = 0;
   let waitlistMode = false;
   const seenBookings = new Set<string>();
-  const seenNames = new Set<string>();
   const knownEmployees = [...existing.employeeNames];
 
   if (headerRow === null) {
@@ -311,11 +376,41 @@ export function parseImportSheet(
     const name = cellText(row[columns.name]);
     const occupancy = nonEmptyCount(row);
     const normalizedName = normalizeText(name);
+    const adults = Math.max(0, Math.trunc(Number(row[columns.adults]) || 0));
+    const children = Math.max(0, Math.trunc(Number(row[columns.child]) || 0));
+    const courtesy = Math.max(0, Math.trunc(Number(row[columns.courtesy]) || 0));
 
     if (occupancy === 0) continue;
+
+    const totalCell = parseMoneyCell(row[columns.total]);
+    const paidCell = columns.paid >= 0 ? parseMoneyCell(row[columns.paid]) : parseMoneyCell(null);
+    const dueCell = columns.due >= 0 ? parseMoneyCell(row[columns.due]) : parseMoneyCell(null);
+    const stayRaw = cellText(row[columns.stay]);
+    const stay = /^(sim|s|yes|true|1|x)$/i.test(stayRaw);
+    const bookingRaw = cellText(row[columns.booking]);
+    const bookingCodes = extractBookingCodes(bookingRaw);
+    const bookingCode = bookingCodes.length === 1 ? bookingCodes[0] : '';
+    const phone = cellText(row[columns.contact]);
+    const rawEmployeeName = cellText(row[columns.employee]);
+
     if (!name) {
-      skippedRows += 1;
-      continue;
+      // Linha sem nome só é reserva pendente quando traz um identificador
+      // operacional real: código de reserva extraído, contato ou funcionário.
+      // A mera presença de texto em observações (ex.: "VENDER ATÉ 100 PESSOAS"
+      // na linha de total) não transforma um totalizador em reserva.
+      const hasIdentifier = Boolean(bookingCodes.length > 0 || phone || rawEmployeeName);
+      const hasReservationValues =
+        adults + children + courtesy > 0 ||
+        (totalCell.cents ?? 0) > 0 ||
+        (paidCell.cents ?? 0) > 0 ||
+        (dueCell.cents ?? 0) > 0;
+      if (!hasIdentifier || !hasReservationValues) {
+        warnings.push(
+          `Linha ${rowNumber} ignorada: sem nome e sem identificador operacional (linha de total/artefato).`,
+        );
+        skippedRows += 1;
+        continue;
+      }
     }
     if (/^(total|totais|total confirmado|subtotal)\b/.test(normalizedName)) {
       waitlistMode = false;
@@ -343,18 +438,6 @@ export function parseImportSheet(
       continue;
     }
 
-    const totalCell = parseMoneyCell(row[columns.total]);
-    const paidCell = columns.paid >= 0 ? parseMoneyCell(row[columns.paid]) : parseMoneyCell(null);
-    const dueCell = columns.due >= 0 ? parseMoneyCell(row[columns.due]) : parseMoneyCell(null);
-    const adults = Math.max(0, Math.trunc(Number(row[columns.adults]) || 0));
-    const children = Math.max(0, Math.trunc(Number(row[columns.child]) || 0));
-    const courtesy = Math.max(0, Math.trunc(Number(row[columns.courtesy]) || 0));
-    const stay = /^(sim|s|yes|true|1|x)$/i.test(cellText(row[columns.stay]));
-    const bookingRaw = cellText(row[columns.booking]);
-    const bookingCodes = extractBookingCodes(bookingRaw);
-    const bookingCode = bookingCodes.length === 1 ? bookingCodes[0] : '';
-    const phone = cellText(row[columns.contact]);
-    const rawEmployeeName = cellText(row[columns.employee]);
     const matchedEmployee = rawEmployeeName
       ? findEmployeeByImportName(
           rawEmployeeName,
@@ -368,6 +451,35 @@ export function parseImportSheet(
     let severity: ImportSeverity = 'ok';
     let duplicateReason: string | null = null;
     let action: ImportRowAction = 'create';
+
+    if (!stayRaw) {
+      issues.push({
+        level: 'info',
+        message: '“Com hospedagem” em branco: tratado como desconhecido, não como “não”.',
+      });
+      flags.push('hospedagem_desconhecida');
+    }
+
+    if (!name) {
+      issues.push({
+        level: 'warning',
+        message:
+          'Linha sem nome do hóspede. Importada como pendente de identificação; nenhum nome foi inventado.',
+      });
+      flags.push('nome_ausente');
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (!phone) {
+      issues.push({
+        level: 'info',
+        message: 'Contato não informado na planilha (registro preservado sem contato).',
+      });
+      flags.push('telefone_vazio');
+    }
+    if (!bookingCode) {
+      flags.push('reserva_sem_codigo');
+    }
 
     if (totalCell.hasText) {
       issues.push({
@@ -453,12 +565,26 @@ export function parseImportSheet(
       dueCell.cents !== null &&
       Math.abs(totalCell.cents - paidCell.cents - dueCell.cents) > 1
     ) {
+      // O valor informado é preservado. A divergência vira aviso: nenhum valor
+      // é corrigido automaticamente e nenhum saldo é derivado como confiável.
       issues.push({
         level: 'warning',
-        message: `Saldo informado (${dueCell.raw}) difere de total menos pago. O valor contraditório não será gravado como saldo legado; revise antes de importar.`,
+        message: `Saldo informado (${dueCell.raw}) difere de total menos pago. O valor original foi preservado e está sinalizado para revisão financeira.`,
       });
       flags.push('saldo_divergente');
-      legacyDueCents = null;
+      severity = worstSeverity(severity, 'review');
+    }
+
+    if (
+      totalCell.cents !== null &&
+      paidCell.cents !== null &&
+      paidCell.cents > totalCell.cents
+    ) {
+      issues.push({
+        level: 'warning',
+        message: `Valor pago (${paidCell.raw}) é maior que o total (${totalCell.raw}). O valor foi preservado e precisa de revisão financeira.`,
+      });
+      flags.push('pagamento_acima_total');
       severity = worstSeverity(severity, 'review');
     }
 
@@ -507,14 +633,16 @@ export function parseImportSheet(
       adults + children > 0 &&
       !waitlistMode
     ) {
-      const expectedAdult = eventName === 'Réveillon' ? 108900 : 89650;
+      // Preços vêm da edição escolhida; a tabela fixa é apenas fallback.
+      const expectedAdult =
+        options.adultPriceCents ?? (eventName === 'Réveillon' ? 108900 : 89650);
       const expectedChild =
-        eventName === 'Réveillon' ? 54450 : 44825;
+        options.childPriceCents ?? (eventName === 'Réveillon' ? 54450 : 44825);
       const expected = adults * expectedAdult + children * expectedChild;
       if (expected !== totalCell.cents) {
         issues.push({
           level: 'info',
-          message: `Valor histórico difere da tabela atual (${(expected / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). O valor original será preservado.`,
+          message: `${options.isHistoricalImport ? 'Valor histórico' : 'Valor'} difere do preço da edição (${(expected / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). O valor original da planilha será preservado${options.isHistoricalImport ? ' e nenhum valor será recalculado' : ''}.`,
         });
         flags.push('historical_price_differs_from_current');
       }
@@ -524,10 +652,10 @@ export function parseImportSheet(
     // chave preferida; sem código, usa-se a fila física + nome normalizado.
     // A fila física isolada serve apenas para bloquear reutilização indevida.
     const bookingKey = bookingCode
-      ? sourceBookingKey(eventName, fileName, sheetName, bookingCode)
+      ? sourceBookingKey(identityScope, fileName, sheetName, bookingCode)
       : '';
-    const rowKey = sourceRowKey(eventName, fileName, sheetName, rowNumber, name);
-    const positionKey = sourcePositionKey(eventName, fileName, sheetName, rowNumber);
+    const rowKey = sourceRowKey(identityScope, fileName, sheetName, rowNumber, name);
+    const positionKey = sourcePositionKey(identityScope, fileName, sheetName, rowNumber);
     const codeMatch = bookingKey
       ? existing.sourceReservations.get(bookingKey)
       : undefined;
@@ -542,7 +670,7 @@ export function parseImportSheet(
     }
 
     if (bookingCode) {
-      const key = `${eventName}|${bookingCode}`;
+      const key = `${identityScope}|${bookingCode}`;
       if (seenBookings.has(key) || (!sourceMatch && existing.bookingCodes.has(key))) {
         duplicateReason = `Número de reserva ${bookingCode} já existe${
           existing.bookingCodes.has(key) ? ' no sistema' : ' em outra linha do arquivo'
@@ -550,13 +678,14 @@ export function parseImportSheet(
       }
       seenBookings.add(key);
     }
-    const nameKey = `${eventName}|${normalizeName(name)}|${totalCell.cents ?? 0}`;
-    if (!duplicateReason && (seenNames.has(nameKey) || (!sourceMatch && existing.nameEventTotals.has(nameKey)))) {
-      duplicateReason = `Mesmo nome, evento e valor já existe${
-        existing.nameEventTotals.has(nameKey) ? ' no sistema' : ' em outra linha do arquivo'
-      }.`;
+    // Nomes repetidos no MESMO arquivo são permitidos: famílias/hóspedes
+    // distintos podem ter o mesmo nome e o mesmo valor. A deduplicação por
+    // nome + valor só é aplicada contra reservas que já existiam antes deste
+    // lote (ex.: arquivo renomeado), nunca dentro do próprio arquivo.
+    const nameKey = `${identityScope}|${normalizeName(name)}|${totalCell.cents ?? 0}`;
+    if (!duplicateReason && !sourceMatch && existing.nameEventTotals.has(nameKey)) {
+      duplicateReason = 'Mesmo nome, evento e valor já existe no sistema.';
     }
-    seenNames.add(nameKey);
     if (!duplicateReason && !sourceMatch && positionMatch) {
       duplicateReason = `A fila física ${rowNumber} já está associada a outra reserva deste arquivo/aba.`;
     }
@@ -635,6 +764,7 @@ export function parseImportSheet(
 
     const hasBlockingError = severity === 'error';
     const selectable = action === 'create' || action === 'update';
+    const sourceRaw = buildSourceRaw(row, headerCells, mappedColumns, stayRaw);
     previewRows.push({
       key: `${fileName}-${rowNumber}`,
       rowNumber,
@@ -653,6 +783,7 @@ export function parseImportSheet(
       notes,
       waitlist: waitlistMode,
       flags,
+      sourceRaw,
       action,
       issues,
       severity,
@@ -664,6 +795,17 @@ export function parseImportSheet(
     });
   }
 
+  if (headerCells.length > 0) {
+    const extraColumns = headerCells.filter(
+      (cell, index) => cell !== '' && !mappedColumns.has(index),
+    );
+    if (extraColumns.length > 0) {
+      warnings.push(
+        `Colunas não reconhecidas preservadas apenas para conferência: ${extraColumns.join(', ')}.`,
+      );
+    }
+  }
+
   return {
     fileName,
     sheetName,
@@ -671,12 +813,36 @@ export function parseImportSheet(
     rows: previewRows,
     skippedRows,
     headerRow,
-    headerCells:
-      headerRow === null
-        ? []
-        : rows[headerRow].map((cell) => cellText(cell)),
+    headerCells,
     mapping: columns,
     warnings,
+  };
+}
+
+/**
+ * Converte uma linha da pré-visualização no payload aceito pela importação.
+ * Centraliza o contrato para que a UI, a sincronização e o script histórico
+ * enviem exatamente os mesmos campos (incluindo a proveniência bruta).
+ */
+export function toImportRowPayload(row: ImportPreviewRow): ImportRowPayload {
+  return {
+    rowNumber: row.rowNumber,
+    sheetName: row.sheetName,
+    guestName: row.guestName,
+    phone: row.phone,
+    bookingCode: row.bookingCode,
+    employeeName: row.employeeName,
+    stay: row.stay,
+    adults: row.adults,
+    children: row.children,
+    courtesy: row.courtesy,
+    totalCents: row.totalCents,
+    paidCents: row.paidCents,
+    legacyDueCents: row.legacyDueCents,
+    notes: row.notes,
+    waitlist: row.waitlist,
+    flags: row.flags,
+    sourceRaw: row.sourceRaw ?? null,
   };
 }
 
@@ -685,7 +851,10 @@ export function buildExistingImportIndex(
     id?: string;
     bookingCode: string;
     guestName: string;
+    /** Nome do tipo de evento (ex.: "Natal"). Usado como fallback de escopo. */
     eventName: string;
+    /** Id da edição; quando presente, é o escopo correto da identidade. */
+    eventId?: string;
     totalCents: number;
     phone?: string | null;
     employeeName?: string | null;
@@ -705,7 +874,16 @@ export function buildExistingImportIndex(
     source?: string;
   }[],
   employees: { name: string }[],
+  /**
+   * Valores pagos legados. A planilha não cria pagamentos transacionais, então
+   * a comparação financeira usa este mapa (quando existir) no lugar de
+   * `reservation.paidCents`, que reflete apenas `payments`.
+   */
+  legacyFinancials: { reservationId: string; paidCents: number | null }[] = [],
 ): ExistingImportIndex {
+  const legacyPaid = new Map(
+    legacyFinancials.map((record) => [record.reservationId, record.paidCents]),
+  );
   const index: ExistingImportIndex = {
     bookingCodes: new Set(),
     nameEventTotals: new Set(),
@@ -717,10 +895,11 @@ export function buildExistingImportIndex(
   };
 
   for (const reservation of reservations) {
+    const scope = reservation.eventId ?? reservation.eventName;
     const booking = extractBookingCodes(reservation.bookingCode)[0] ?? '';
-    if (booking) index.bookingCodes.add(`${reservation.eventName}|${booking}`);
+    if (booking) index.bookingCodes.add(`${scope}|${booking}`);
     index.nameEventTotals.add(
-      `${reservation.eventName}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
+      `${scope}|${normalizeName(reservation.guestName)}|${reservation.totalCents}`,
     );
 
     if (
@@ -731,15 +910,19 @@ export function buildExistingImportIndex(
       continue;
     }
 
+    const legacyKey = reservation.id ?? '';
     const snapshot = sourceSnapshotFromReservation({
       ...reservation,
       sourceFile: reservation.sourceFile,
       sourceSheet: reservation.sourceSheet,
+      paidCents: legacyPaid.has(legacyKey)
+        ? legacyPaid.get(legacyKey) ?? null
+        : reservation.paidCents ?? null,
     });
 
     if (booking) {
       const key = sourceBookingKey(
-        reservation.eventName,
+        scope,
         reservation.sourceFile,
         reservation.sourceSheet,
         booking,
@@ -750,7 +933,7 @@ export function buildExistingImportIndex(
 
     if (reservation.sourceRow !== null && reservation.sourceRow !== undefined) {
       const rowKey = sourceRowKey(
-        reservation.eventName,
+        scope,
         reservation.sourceFile,
         reservation.sourceSheet,
         reservation.sourceRow,
@@ -760,7 +943,7 @@ export function buildExistingImportIndex(
       index.sourceReservations.set(rowKey, snapshot);
       index.sourceRowPositions.set(
         sourcePositionKey(
-          reservation.eventName,
+          scope,
           reservation.sourceFile,
           reservation.sourceSheet,
           reservation.sourceRow,
