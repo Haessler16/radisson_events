@@ -25,10 +25,10 @@ import { ThemeToggle } from './ui/theme-toggle';
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/reservas', label: 'Reservas', icon: CalendarDays },
-  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined },
   { href: '/informacoes', label: 'Informações', icon: BookOpen },
   { href: '/funcionarios', label: 'Funcionários', icon: Users },
   { href: '/importar', label: 'Importar planilha', icon: Upload },
+  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined },
   { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync },
   { href: '/auditoria', label: 'Auditoria', icon: History },
 ];

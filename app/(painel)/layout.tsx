@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AppProvider } from '@/components/app-provider';
 import { SyncProvider } from '@/components/sync/sync-provider';
-import { Sidebar } from '@/components/shell';
+import { Sidebar } from '@/components/sidebar';
 import { supabaseConfigured } from '@/lib/supabase/env';
 import { createClient } from '@/lib/supabase/server';
 
