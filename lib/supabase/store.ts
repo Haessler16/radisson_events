@@ -90,6 +90,27 @@ function assertEventAcceptsNewReservation(event: { status?: string }): void {
   }
 }
 
+/**
+ * Registros históricos são somente leitura no fluxo operacional.
+ *
+ * A regra roda no servidor, então uma chamada HTTP direta não consegue alterar
+ * uma reserva histórica. Correções legítimas exigem um fluxo administrativo
+ * separado, explícito e auditado.
+ */
+function assertReservationOperational(
+  reservation: { isHistorical: boolean },
+  event: { status?: string } | null,
+  action: string,
+): void {
+  const status = event?.status ?? 'open';
+  if (reservation.isHistorical || status === 'archived' || status === 'closed') {
+    throw new AppError(
+      `Registros históricos são somente leitura: não é possível ${action}. Use um fluxo administrativo autorizado para correções.`,
+      422,
+    );
+  }
+}
+
 function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
   const status = event.status ?? 'open';
   if (status === 'closed') {
@@ -357,6 +378,8 @@ export class SupabaseStore implements DataStore {
     validateCounts(input.adults, input.children, input.courtesy);
     validateOverride(input.statusOverride, input.statusOverrideReason);
     const before = await this.reservation(id);
+    const beforeEvent = await this.event(before.eventId);
+    assertReservationOperational(before, beforeEvent, 'alterar a reserva');
     const event = await this.event(input.eventId);
     if (event.id !== before.eventId) {
       assertEventAcceptsNewReservation(event);
@@ -427,6 +450,8 @@ export class SupabaseStore implements DataStore {
     actor: Actor,
   ): Promise<ReservationRecord> {
     const before = await this.reservation(id);
+    const beforeEvent = await this.event(before.eventId);
+    assertReservationOperational(before, beforeEvent, 'alterar o estado da reserva');
     const actorContext = await this.actorContext(actor);
     const reason = requireReason(input.reason, 'alterar o estado da reserva');
     const updated: ReservationRecord = {
@@ -479,6 +504,8 @@ export class SupabaseStore implements DataStore {
     actor: Actor,
   ): Promise<PaymentRecord> {
     const reservation = await this.reservation(reservationId);
+    const reservationEvent = await this.event(reservation.eventId);
+    assertReservationOperational(reservation, reservationEvent, 'lançar pagamento');
     const actorContext = await this.actorContext(actor);
     if (reservation.canceledAt) {
       throw new AppError('Não é possível lançar pagamento em reserva cancelada.', 422);
@@ -524,6 +551,9 @@ export class SupabaseStore implements DataStore {
       `select=*&id=${eq(paymentId)}&reservation_id=${eq(reservationId)}`,
     );
     if (!rows[0]) throw new AppError('Pagamento não encontrado.', 404);
+    const reservation = await this.reservation(reservationId);
+    const reservationEvent = await this.event(reservation.eventId);
+    assertReservationOperational(reservation, reservationEvent, 'excluir pagamento');
     const actorContext = await this.actorContext(actor);
     const before = toPayment(rows[0]);
     await this.rest.delete(
@@ -552,58 +582,29 @@ export class SupabaseStore implements DataStore {
       throw new AppError('Selecione no máximo 50 edições para o período atual.', 422);
     }
 
-    const rows = await this.rest.select<Record<string, unknown>>(
-      'events',
-      'select=*&order=created_at.asc',
-    );
-    if (rows[0] && !('is_current_period' in rows[0])) {
-      throw new AppError(
-        'O banco ainda não tem a coluna de período atual. Aplique a migration 0008 antes de alterar a temporada.',
-        422,
-      );
-    }
-
-    const events = rows.map(toEvent);
-    const byId = new Map(events.map((event) => [event.id, event]));
-    const selected = unique.map((id) => {
-      const event = byId.get(id);
-      if (!event) throw new AppError('Evento não encontrado.', 404);
-      return event;
-    });
-    for (const event of selected) {
-      const status = event.status ?? 'open';
-      if (status === 'archived' || status === 'closed') {
+    // A troca de período é uma única transação SQL: valida, atualiza todas as
+    // bandeiras, registra auditoria e faz rollback completo em qualquer falha.
+    // Nenhuma chamada REST independente por edição é feita aqui.
+    const actorContext = await this.actorContext(actor);
+    try {
+      await this.rest.rpc<{ eventIds?: string[]; changed?: number }>('set_current_period', {
+        p_event_ids: unique,
+        p_actor_employee_id: actorContext.employeeId,
+        p_actor_user_id: actorContext.userId ?? null,
+        p_request_id: actorContext.requestId ?? null,
+      });
+    } catch (error) {
+      const missingFunction =
+        error instanceof AppError &&
+        (error.status === 404 ||
+          /could not find the function|schema cache|function public\./i.test(error.message));
+      if (missingFunction) {
         throw new AppError(
-          `A edição ${event.name} está ${status === 'archived' ? 'arquivada' : 'encerrada'} e não pode fazer parte do período atual.`,
-          422,
+          'A alteração do período atual requer a migration 0010 aplicada no Supabase.',
+          503,
         );
       }
-    }
-
-    const selectedIds = new Set(unique);
-    const before = events.filter((event) => event.isCurrentPeriod).map((event) => event.id);
-    const changed = events.filter(
-      (event) => Boolean(event.isCurrentPeriod) !== selectedIds.has(event.id),
-    );
-    for (const event of changed) {
-      await this.rest.update('events', `id=${eq(event.id)}`, {
-        is_current_period: selectedIds.has(event.id),
-      });
-    }
-
-    if (changed.length > 0) {
-      const actorContext = await this.actorContext(actor);
-      await this.audit(
-        makeAudit({
-          entityType: 'event_period',
-          entityId: 'current',
-          action: 'periodo_atual_alterado',
-          actor: actorContext,
-          beforeState: { eventIds: before },
-          afterState: { eventIds: unique },
-          metadata: { edicoes: selected.map((event) => event.name) },
-        }),
-      );
+      throw error;
     }
 
     return { eventIds: unique };

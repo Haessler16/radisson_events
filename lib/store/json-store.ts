@@ -166,6 +166,26 @@ function assertEventAcceptsNewReservation(event: { status?: string }): void {
   }
 }
 
+/**
+ * Registros históricos são somente leitura no fluxo operacional. A validação
+ * fica no store (servidor), não na interface, para que uma chamada direta à
+ * API não consiga alterar dados históricos.
+ */
+function assertReservationOperational(
+  data: StoreData,
+  reservation: { isHistorical: boolean; eventId: string },
+  action: string,
+): void {
+  const event = data.events.find((item) => item.id === reservation.eventId);
+  const status = event?.status ?? 'open';
+  if (reservation.isHistorical || status === 'archived' || status === 'closed') {
+    throw new AppError(
+      `Registros históricos são somente leitura: não é possível ${action}. Use um fluxo administrativo autorizado para correções.`,
+      422,
+    );
+  }
+}
+
 function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
   const status = event.status ?? 'open';
   if (status === 'closed') {
@@ -302,6 +322,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const { reservation, index } = findReservation(data, id);
+      assertReservationOperational(data, reservation, 'alterar a reserva');
       validateCounts(input.adults, input.children, input.courtesy);
       const event = findEvent(data, input.eventId);
       // Mover uma reserva para outra edição é equivalente a criá-la naquela
@@ -371,6 +392,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const { reservation, index } = findReservation(data, id);
+      assertReservationOperational(data, reservation, 'alterar o estado da reserva');
       const actorContext = resolveActor(data, actor);
       const reason = requireReason(input.reason, 'alterar o estado da reserva');
       validateOverride(input.statusOverride ?? null, input.statusOverrideReason ?? reason);
@@ -432,6 +454,7 @@ export class JsonStore implements DataStore {
     return withLock(async () => {
       const data = await readData();
       const { reservation, index } = findReservation(data, reservationId);
+      assertReservationOperational(data, reservation, 'lançar pagamento');
       const actorContext = resolveActor(data, actor);
       if (reservation.canceledAt) {
         throw new AppError('Não é possível lançar pagamento em reserva cancelada.', 422);
@@ -480,6 +503,9 @@ export class JsonStore implements DataStore {
         (payment) => payment.id === paymentId && payment.reservationId === reservationId,
       );
       if (index < 0) throw new AppError('Pagamento não encontrado.', 404);
+      const reservation = data.reservations.find((item) => item.id === reservationId);
+      if (!reservation) throw new AppError('Reserva não encontrada.', 404);
+      assertReservationOperational(data, reservation, 'excluir pagamento');
       const actorContext = resolveActor(data, actor);
       const before = data.payments[index];
       data.payments.splice(index, 1);

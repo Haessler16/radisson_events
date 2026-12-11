@@ -7,7 +7,7 @@ import type { EventRecord } from './types.ts';
  * fonte de verdade e pode marcar várias edições ao mesmo tempo (por exemplo
  * Natal 2026 e Réveillon 2026 na mesma temporada).
  */
-export type ReservationPeriod = 'current' | 'historical';
+export type ReservationPeriod = 'current' | 'historical' | 'upcoming';
 
 export function editionYear(event: Pick<EventRecord, 'editionYear' | 'slug' | 'eventDate' | 'createdAt'>): number {
   if (typeof event.editionYear === 'number' && Number.isFinite(event.editionYear)) {
@@ -37,10 +37,28 @@ export function currentPeriodEvents(events: EventRecord[]): EventRecord[] {
   );
 }
 
-/** Todas as edições fora do período atual (arquivadas, encerradas ou futuras). */
+/**
+ * Edições históricas: encerradas ou arquivadas e fora do período atual.
+ *
+ * Edições futuras em planejamento e edições abertas que não estão no período
+ * atual NÃO entram no histórico. Assim o seletor de Reservas > Histórico nunca
+ * mistura uma temporada futura com os anos já realizados.
+ */
 export function historicalEvents(events: EventRecord[]): EventRecord[] {
   const currentIds = new Set(currentPeriodEvents(events).map((event) => event.id));
-  return events.filter((event) => !currentIds.has(event.id));
+  return events.filter((event) => {
+    if (currentIds.has(event.id)) return false;
+    const status = event.status ?? 'open';
+    return status === 'closed' || status === 'archived';
+  });
+}
+
+/** Edições futuras em planejamento, fora do período atual e do histórico. */
+export function upcomingEvents(events: EventRecord[]): EventRecord[] {
+  const currentIds = new Set(currentPeriodEvents(events).map((event) => event.id));
+  return events.filter(
+    (event) => !currentIds.has(event.id) && (event.status ?? 'open') === 'planning',
+  );
 }
 
 /** Anos disponíveis no histórico, do mais recente para o mais antigo. */

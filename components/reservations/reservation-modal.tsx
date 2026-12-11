@@ -21,6 +21,7 @@ import {
   summarizePayments,
   totalForCounts,
 } from '@/lib/domain/pricing';
+import { currentPeriodEvents, eventLabel } from '@/lib/domain/event-period';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -117,9 +118,20 @@ export function ReservationModal({
 }) {
   const { data, actorEmployeeId, mutate, notify } = useApp();
   const editing = Boolean(reservation);
-  const events = data?.events ?? [];
+  const events = useMemo(() => data?.events ?? [], [data?.events]);
+  // Só o período atual pode receber reserva. Edições históricas continuam
+  // fora do seletor, inclusive as que repetem o nome (Natal 2025 x 2026).
+  const selectableEvents = useMemo(() => {
+    const list = currentPeriodEvents(events);
+    if (reservation && !list.some((event) => event.id === reservation.eventId)) {
+      const current = events.find((event) => event.id === reservation.eventId);
+      if (current) list.push(current);
+    }
+    return list;
+  }, [events, reservation]);
   const defaultEvent =
-    events.find((event) => event.id === (reservation?.eventId ?? initialEventId)) ?? events[0];
+    selectableEvents.find((event) => event.id === (reservation?.eventId ?? initialEventId)) ??
+    selectableEvents[0];
 
   const [eventId, setEventId] = useState(defaultEvent?.id ?? '');
   const [employeeId, setEmployeeId] = useState(
@@ -382,7 +394,7 @@ export function ReservationModal({
           <section>
             <label className="text-xs font-semibold block mb-2">Evento</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {events.map((item) => (
+              {selectableEvents.map((item) => (
                 <button
                   type="button"
                   key={item.id}
@@ -394,7 +406,7 @@ export function ReservationModal({
                   }`}
                 >
                   <div className="text-sm font-semibold">
-                    {item.name === 'Natal' ? '🎄' : '🥂'} {item.name}
+                    {item.name.toLowerCase().includes('natal') ? '🎄' : '🥂'} {eventLabel(item)}
                   </div>
                   <div className="text-[10px] text-muted mt-1">
                     {formatMoney(item.adultPriceCents)} / adulto ·{' '}

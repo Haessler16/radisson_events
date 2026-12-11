@@ -26,10 +26,17 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { fade, modal } = useMotionPreset();
+  // O pai recria `onClose` a cada atualização (o polling de dados acontece a
+  // cada 12s). Guardar a referência evita reexecutar o efeito e roubar o foco
+  // do campo em que o usuário está digitando.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -42,7 +49,7 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <motion.div

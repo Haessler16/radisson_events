@@ -5,6 +5,7 @@ import {
   eventsForYear,
   historicalEvents,
   historicalYears,
+  upcomingEvents,
   eventLabel,
 } from '../lib/domain/event-period.ts';
 import { paginate } from '../lib/domain/pagination.ts';
@@ -49,11 +50,19 @@ test('edição arquivada ou em planejamento fica fora do período atual', () => 
 });
 
 test('histórico lista os anos disponíveis sem misturar o período atual', () => {
-  assert.deepEqual(historicalYears(events), [2027, 2025, 2024]);
+  assert.deepEqual(historicalYears(events), [2025, 2024]);
   assert.deepEqual(
     historicalEvents(events).map((item) => item.id),
-    ['natal-2025', 'reveillon-2025', 'natal-2024', 'natal-2027'],
+    ['natal-2025', 'reveillon-2025', 'natal-2024'],
   );
+});
+
+test('edição futura em planejamento fica fora do histórico', () => {
+  const historical = historicalEvents(events).map((item) => item.id);
+  assert.ok(!historical.includes('natal-2027'), 'planejamento não é histórico');
+  assert.ok(!historicalYears(events).includes(2027), 'ano futuro não aparece no seletor');
+  assert.deepEqual(upcomingEvents(events).map((item) => item.id), ['natal-2027']);
+  assert.deepEqual(eventsForYear(events, 2027), []);
 });
 
 test('a seleção por ano traz somente as edições daquele ano', () => {
