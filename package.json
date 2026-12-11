@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "lint:fix": "next lint --fix",
-    "db:push": "npx supabase db push",
+    "db:push": "npx supabase db push --remote",
     "db:studio": "npx supabase studio",
     "db:start": "npx supabase start",
     "db:stop": "npx supabase stop",
