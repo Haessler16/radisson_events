@@ -18,6 +18,8 @@ const safeString = (max: number, min = 0) =>
 const count = z.number().int().min(0).max(200);
 const optionalText = (max: number) => safeString(max).optional().default('');
 const nullableText = (max: number) => safeString(max).nullable().optional().default(null);
+/** Em atualizações, campo omitido não pode virar `null` e apagar o valor atual. */
+const optionalNullableText = (max: number) => safeString(max).nullable().optional();
 
 const isoDate = z
   .string()
@@ -113,6 +115,71 @@ export const currentPeriodSchema = z
     eventIds: z.array(z.string().uuid()).min(1).max(50),
   })
   .strict();
+
+const eventStatus = z.enum(['planning', 'open', 'closed', 'archived']);
+
+/** Data opcional: string vazia é normalizada para `null`, nunca para "hoje". */
+const optionalEventDate = z.preprocess(
+  (value) => (value === '' || value === undefined ? null : value),
+  isoDate.nullable(),
+);
+
+export const eventTypeCreateSchema = z
+  .object({
+    name: safeString(120, 2),
+    description: nullableText(2000),
+  })
+  .strict();
+
+export const eventTypeUpdateSchema = z
+  .object({
+    name: safeString(120, 2).optional(),
+    description: optionalNullableText(2000),
+    active: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.description !== undefined ||
+      value.active !== undefined,
+    'Informe ao menos um campo para atualizar.',
+  );
+
+export const eventEditionCreateSchema = z
+  .object({
+    eventTypeId: z.string().uuid(),
+    editionYear: z.number().int().min(1900).max(2200),
+    /** Nome visível sem o ano; a interface exibe "Nome 2027". */
+    name: safeString(160, 2),
+    eventDate: optionalEventDate,
+    description: nullableText(2000),
+    adultPriceCents: z.number().int().min(0).max(100_000_000),
+    childPriceCents: z.number().int().min(0).max(100_000_000),
+    courtesyFree: z.boolean().default(true),
+    status: eventStatus.default('planning'),
+    /** Decisão explícita; nunca automática. */
+    includeInCurrentPeriod: z.boolean().default(false),
+  })
+  .strict();
+
+export const eventEditionUpdateSchema = z
+  .object({
+    eventTypeId: z.string().uuid().optional(),
+    editionYear: z.number().int().min(1900).max(2200).optional(),
+    name: safeString(160, 2).optional(),
+    eventDate: optionalEventDate.optional(),
+    description: optionalNullableText(2000),
+    adultPriceCents: z.number().int().min(0).max(100_000_000).optional(),
+    childPriceCents: z.number().int().min(0).max(100_000_000).optional(),
+    courtesyFree: z.boolean().optional(),
+    status: eventStatus.optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Object.values(value).some((item) => item !== undefined),
+    'Informe ao menos um campo para atualizar.',
+  );
 
 export const employeeCreateSchema = z
   .object({
@@ -223,3 +290,7 @@ export type UpdateReservationPayload = z.infer<typeof updateReservationSchema>;
 export type ReservationStatePayload = z.infer<typeof reservationStateSchema>;
 export type PaymentPayload = z.infer<typeof paymentSchema>;
 export type ImportCommitPayload = z.infer<typeof importCommitSchema>;
+export type EventTypeCreatePayload = z.infer<typeof eventTypeCreateSchema>;
+export type EventTypeUpdatePayload = z.infer<typeof eventTypeUpdateSchema>;
+export type EventEditionCreatePayload = z.infer<typeof eventEditionCreateSchema>;
+export type EventEditionUpdatePayload = z.infer<typeof eventEditionUpdateSchema>;

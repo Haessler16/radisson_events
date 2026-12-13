@@ -4,12 +4,20 @@ import { randomUUID } from 'node:crypto';
 import type {
   Actor,
   EventMetricSnapshotRecord,
+  EventRecord,
+  EventStatus,
+  EventTypeRecord,
   ImportCommitInput,
   ImportCommitResult,
   InfoBlockRecord,
   PaymentRecord,
   ReservationRecord,
 } from '../domain/types.ts';
+import {
+  hasDuplicateEdition,
+  normalizeEventName,
+  uniqueEventSlug,
+} from '../domain/event-management.ts';
 import { computeEditionMetrics, legacyRowQuality } from '../domain/analytics.ts';
 import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
@@ -27,11 +35,15 @@ import {
   type ImportSourceSnapshot,
 } from '../import/identity.ts';
 import type {
+  CreateEventEditionInput,
+  CreateEventTypeInput,
   CreatePaymentInput,
   CreateReservationInput,
   DataStore,
   InfoBlockInput,
   ReservationStateInput,
+  UpdateEventEditionInput,
+  UpdateEventTypeInput,
   UpdateReservationInput,
 } from './types.ts';
 
@@ -149,6 +161,32 @@ function validateOverride(status: string | null, reason: string | null): void {
   if (status && (!reason || reason.trim().length < 5)) {
     throw new AppError('Ajuste manual de status exige um motivo auditável.', 422);
   }
+}
+
+function validateEventPrices(adultPriceCents: number, childPriceCents: number): void {
+  for (const value of [adultPriceCents, childPriceCents]) {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new AppError('Os preços devem ser inteiros em centavos e não negativos.', 422);
+    }
+  }
+}
+
+function validateEditionYear(year: number): void {
+  if (!Number.isInteger(year) || year < 1900 || year > 2200) {
+    throw new AppError('O ano da edição deve estar entre 1900 e 2200.', 422);
+  }
+}
+
+function validateEventStatus(status: EventStatus): void {
+  if (!['planning', 'open', 'closed', 'archived'].includes(status)) {
+    throw new AppError('Estado de edição inválido.', 422);
+  }
+}
+
+function findEventType(data: StoreData, id: string): EventTypeRecord {
+  const type = (data.eventTypes ?? []).find((item) => item.id === id);
+  if (!type) throw new AppError('Tipo de evento não encontrado.', 404);
+  return type;
 }
 
 /**
@@ -569,6 +607,305 @@ export class JsonStore implements DataStore {
         await writeData(data);
       }
       return { eventIds: unique };
+    });
+  }
+
+  async createEventType(input: CreateEventTypeInput, actor: Actor): Promise<EventTypeRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const name = input.name.trim();
+      if (name.length < 2) {
+        throw new AppError('O nome do tipo de evento é obrigatório.', 422);
+      }
+      if (
+        data.eventTypes.some(
+          (type) => normalizeEventName(type.name) === normalizeEventName(name),
+        )
+      ) {
+        throw new AppError('Já existe um tipo de evento com esse nome.', 409);
+      }
+      const record: EventTypeRecord = {
+        id: randomUUID(),
+        slug: uniqueEventSlug(name, data.eventTypes.map((type) => type.slug)),
+        name,
+        description: input.description?.trim() || null,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      data.eventTypes.push(record);
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event_type',
+          entityId: record.id,
+          action: 'tipo_evento_criado',
+          actor: actorContext,
+          beforeState: null,
+          afterState: record,
+        }),
+      );
+      await writeData(data);
+      return record;
+    });
+  }
+
+  async updateEventType(
+    id: string,
+    input: UpdateEventTypeInput,
+    actor: Actor,
+  ): Promise<EventTypeRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const index = data.eventTypes.findIndex((type) => type.id === id);
+      if (index < 0) throw new AppError('Tipo de evento não encontrado.', 404);
+      const before = data.eventTypes[index];
+      const name = input.name?.trim() ?? before.name;
+      if (name.length < 2) {
+        throw new AppError('O nome do tipo de evento é obrigatório.', 422);
+      }
+      const others = data.eventTypes.filter((type) => type.id !== id);
+      if (others.some((type) => normalizeEventName(type.name) === normalizeEventName(name))) {
+        throw new AppError('Já existe um tipo de evento com esse nome.', 409);
+      }
+      const nameChanged = normalizeEventName(name) !== normalizeEventName(before.name);
+      const updated: EventTypeRecord = {
+        ...before,
+        name,
+        slug: nameChanged
+          ? uniqueEventSlug(name, others.map((type) => type.slug))
+          : before.slug,
+        description:
+          input.description === undefined ? before.description : input.description?.trim() || null,
+        active: typeof input.active === 'boolean' ? input.active : before.active,
+      };
+      data.eventTypes[index] = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event_type',
+          entityId: id,
+          action:
+            input.active !== undefined && input.active !== before.active
+              ? updated.active
+                ? 'tipo_evento_ativado'
+                : 'tipo_evento_desativado'
+              : 'tipo_evento_atualizado',
+          actor: actorContext,
+          beforeState: before,
+          afterState: updated,
+        }),
+      );
+      await writeData(data);
+      return updated;
+    });
+  }
+
+  async deleteEventType(id: string, actor: Actor): Promise<void> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const index = data.eventTypes.findIndex((type) => type.id === id);
+      if (index < 0) throw new AppError('Tipo de evento não encontrado.', 404);
+      if (data.events.some((event) => event.eventTypeId === id)) {
+        throw new AppError(
+          'Este tipo possui edições associadas e não pode ser excluído. Desative-o para impedir novas edições.',
+          409,
+        );
+      }
+      const before = data.eventTypes[index];
+      data.eventTypes.splice(index, 1);
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event_type',
+          entityId: id,
+          action: 'tipo_evento_excluido',
+          actor: actorContext,
+          beforeState: before,
+          afterState: null,
+        }),
+      );
+      await writeData(data);
+    });
+  }
+
+  async createEventEdition(
+    input: CreateEventEditionInput,
+    actor: Actor,
+  ): Promise<EventRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      validateEditionYear(input.editionYear);
+      validateEventPrices(input.adultPriceCents, input.childPriceCents);
+      validateEventStatus(input.status);
+      const type = findEventType(data, input.eventTypeId);
+      if (!type.active) {
+        throw new AppError(
+          'O tipo de evento está inativo. Reative-o antes de criar novas edições.',
+          422,
+        );
+      }
+      const name = input.name.trim();
+      if (name.length < 2) {
+        throw new AppError('O nome da edição é obrigatório.', 422);
+      }
+      if (
+        hasDuplicateEdition(data.events, {
+          eventTypeId: input.eventTypeId,
+          editionYear: input.editionYear,
+          name,
+        })
+      ) {
+        throw new AppError(
+          'Já existe uma edição deste tipo com o mesmo ano e nome. Diferencie o nome se forem edições distintas.',
+          409,
+        );
+      }
+      if (input.includeInCurrentPeriod && ['closed', 'archived'].includes(input.status)) {
+        throw new AppError(
+          'Uma edição encerrada ou arquivada não pode entrar no período operacional atual.',
+          422,
+        );
+      }
+      const beforePeriod = data.events
+        .filter((event) => event.isCurrentPeriod)
+        .map((event) => event.id);
+      const record: EventRecord = {
+        id: randomUUID(),
+        slug: uniqueEventSlug(
+          `${type.slug}-${input.editionYear}`,
+          data.events.map((event) => event.slug),
+        ),
+        name,
+        eventDate: input.eventDate ?? '',
+        adultPriceCents: input.adultPriceCents,
+        childPriceCents: input.childPriceCents,
+        courtesyFree: input.courtesyFree,
+        createdAt: new Date().toISOString(),
+        eventTypeId: type.id,
+        editionYear: input.editionYear,
+        status: input.status,
+        description: input.description?.trim() || null,
+        isCurrentPeriod: input.includeInCurrentPeriod,
+      };
+      data.events.push(record);
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event',
+          entityId: record.id,
+          action: 'edicao_criada',
+          actor: actorContext,
+          beforeState: null,
+          afterState: record,
+          metadata: { tipo: type.name, ano: record.editionYear },
+        }),
+      );
+      if (input.includeInCurrentPeriod && !beforePeriod.includes(record.id)) {
+        data.auditLogs.push(
+          makeAudit({
+            entityType: 'event_period',
+            entityId: 'current',
+            action: 'periodo_atual_alterado',
+            actor: actorContext,
+            beforeState: { eventIds: beforePeriod },
+            afterState: { eventIds: [...beforePeriod, record.id] },
+            metadata: { edicoes: [...beforePeriod, record.id] },
+          }),
+        );
+      }
+      await writeData(data);
+      return record;
+    });
+  }
+
+  async updateEventEdition(
+    id: string,
+    input: UpdateEventEditionInput,
+    actor: Actor,
+  ): Promise<EventRecord> {
+    return withLock(async () => {
+      const data = await readData();
+      const actorContext = resolveActor(data, actor);
+      const index = data.events.findIndex((event) => event.id === id);
+      if (index < 0) throw new AppError('Evento não encontrado.', 404);
+      const before = data.events[index];
+
+      const nextTypeId = input.eventTypeId ?? before.eventTypeId ?? null;
+      if (!nextTypeId) {
+        throw new AppError('Selecione um tipo de evento para a edição.', 422);
+      }
+      if (input.eventTypeId && input.eventTypeId !== before.eventTypeId) {
+        const targetType = findEventType(data, input.eventTypeId);
+        if (!targetType.active) {
+          throw new AppError(
+            'O tipo de evento selecionado está inativo e não pode receber edições.',
+            422,
+          );
+        }
+      }
+      const year = input.editionYear ?? before.editionYear;
+      if (typeof year !== 'number') {
+        throw new AppError('O ano da edição é obrigatório.', 422);
+      }
+      validateEditionYear(year);
+      const name = (input.name ?? before.name).trim();
+      if (name.length < 2) {
+        throw new AppError('O nome da edição é obrigatório.', 422);
+      }
+      const adultPriceCents = input.adultPriceCents ?? before.adultPriceCents;
+      const childPriceCents = input.childPriceCents ?? before.childPriceCents;
+      validateEventPrices(adultPriceCents, childPriceCents);
+      const status = input.status ?? before.status ?? 'open';
+      validateEventStatus(status);
+      if (
+        hasDuplicateEdition(data.events, {
+          eventTypeId: nextTypeId,
+          editionYear: year,
+          name,
+          ignoreId: id,
+        })
+      ) {
+        throw new AppError('Já existe outra edição deste tipo com o mesmo ano e nome.', 409);
+      }
+      const updated: EventRecord = {
+        ...before,
+        name,
+        eventDate: input.eventDate === undefined ? before.eventDate : input.eventDate ?? '',
+        adultPriceCents,
+        childPriceCents,
+        courtesyFree:
+          typeof input.courtesyFree === 'boolean' ? input.courtesyFree : before.courtesyFree,
+        eventTypeId: nextTypeId,
+        editionYear: year,
+        status,
+        description:
+          input.description === undefined ? before.description : input.description?.trim() || null,
+        isCurrentPeriod:
+          status === 'closed' || status === 'archived'
+            ? false
+            : before.isCurrentPeriod === true,
+      };
+      data.events[index] = updated;
+      data.auditLogs.push(
+        makeAudit({
+          entityType: 'event',
+          entityId: id,
+          action:
+            input.status && input.status !== before.status
+              ? 'estado_edicao_alterado'
+              : 'edicao_atualizada',
+          actor: actorContext,
+          beforeState: before,
+          afterState: updated,
+          metadata: {
+            precosAlterados:
+              before.adultPriceCents !== updated.adultPriceCents ||
+              before.childPriceCents !== updated.childPriceCents,
+          },
+        }),
+      );
+      await writeData(data);
+      return updated;
     });
   }
 

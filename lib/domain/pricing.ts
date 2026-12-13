@@ -10,20 +10,13 @@ import type {
 } from './types.ts';
 
 /**
- * Tabela comercial aprovada para novas reservas (1º lote / PDF).
+ * Cálculo comercial genérico.
+ *
+ * Os preços vêm SEMPRE da edição selecionada (`events.adult_price_cents` e
+ * `events.child_price_cents`). Não existe tabela fixa por nome de evento:
+ * qualquer tipo novo (Páscoa, Dia das Mães, etc.) usa os mesmos parâmetros.
  * Todos os valores são inteiros em centavos para evitar ponto flutuante.
  */
-export const PRICE_TABLE = {
-  Natal: { adultCents: 89650, childCents: 44825 },
-  'Réveillon': { adultCents: 108900, childCents: 54450 },
-} as const;
-
-export type PriceEventName = keyof typeof PRICE_TABLE;
-
-export function isEventName(value: string): value is PriceEventName {
-  return value === 'Natal' || value === 'Réveillon';
-}
-
 export function totalForCounts(
   adults: number,
   children: number,
@@ -33,15 +26,6 @@ export function totalForCounts(
   const safeAdults = Math.max(0, Math.trunc(adults || 0));
   const safeChildren = Math.max(0, Math.trunc(children || 0));
   return safeAdults * adultPriceCents + safeChildren * childPriceCents;
-}
-
-export function totalForEventName(
-  eventName: PriceEventName,
-  adults: number,
-  children: number,
-): number {
-  const price = PRICE_TABLE[eventName];
-  return totalForCounts(adults, children, price.adultCents, price.childCents);
 }
 
 export type PaymentSummary = {

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   CreditCard,
   Loader2,
@@ -405,8 +406,9 @@ export function ReservationModal({
                       : 'border-line hover:border-gold'
                   }`}
                 >
-                  <div className="text-sm font-semibold">
-                    {item.name.toLowerCase().includes('natal') ? '🎄' : '🥂'} {eventLabel(item)}
+                  <div className="text-sm font-semibold flex items-center gap-1.5">
+                    <CalendarDays size={14} className="text-gold shrink-0" aria-hidden />
+                    {eventLabel(item)}
                   </div>
                   <div className="text-[10px] text-muted mt-1">
                     {formatMoney(item.adultPriceCents)} / adulto ·{' '}

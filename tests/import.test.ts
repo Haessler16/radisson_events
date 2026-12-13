@@ -114,3 +114,37 @@ test('detecta duplicidade contra registros existentes', () => {
   assert.equal(preview.rows[0].severity, 'duplicate');
   assert.match(preview.rows[0].duplicateReason ?? '', /já existe no sistema/);
 });
+
+test('importação manual aceita tipo novo e compara com o preço da edição', () => {
+  const buffer = workbookBuffer([
+    header,
+    [1, '', 'Cliente Páscoa', 0, 1, 2, 'NAO', 375, 0, 375, '', '', 'Leandro'],
+  ]);
+  const preview = parseImportSheet(
+    buffer,
+    'planilha-pascoa-2027.xlsx',
+    buildExistingImportIndex([], [{ name: 'Leandro' }]),
+    {
+      eventName: 'Páscoa',
+      eventId: '11111111-1111-4111-8111-111111111111',
+      adultPriceCents: 15000,
+      childPriceCents: 7500,
+    },
+  );
+  assert.equal(preview.eventName, 'Páscoa');
+  assert.equal(preview.rows[0].totalCents, 37500);
+  assert.ok(!preview.rows[0].flags.includes('historical_price_differs_from_current'));
+
+  const diverging = parseImportSheet(
+    buffer,
+    'planilha-pascoa-2027.xlsx',
+    buildExistingImportIndex([], [{ name: 'Leandro' }]),
+    {
+      eventName: 'Páscoa',
+      eventId: '11111111-1111-4111-8111-111111111111',
+      adultPriceCents: 20000,
+      childPriceCents: 10000,
+    },
+  );
+  assert.ok(diverging.rows[0].flags.includes('historical_price_differs_from_current'));
+});

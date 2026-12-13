@@ -631,14 +631,14 @@ export function parseImportSheet(
       totalCell.cents !== null &&
       totalCell.cents > 0 &&
       adults + children > 0 &&
-      !waitlistMode
+      !waitlistMode &&
+      typeof options.adultPriceCents === 'number' &&
+      typeof options.childPriceCents === 'number'
     ) {
-      // Preços vêm da edição escolhida; a tabela fixa é apenas fallback.
-      const expectedAdult =
-        options.adultPriceCents ?? (eventName === 'Réveillon' ? 108900 : 89650);
-      const expectedChild =
-        options.childPriceCents ?? (eventName === 'Réveillon' ? 54450 : 44825);
-      const expected = adults * expectedAdult + children * expectedChild;
+      // Preços vêm SEMPRE da edição escolhida. Sem preço de edição não há
+      // comparação: nunca usar uma tabela fixa por nome de evento.
+      const expected =
+        adults * options.adultPriceCents + children * options.childPriceCents;
       if (expected !== totalCell.cents) {
         issues.push({
           level: 'info',

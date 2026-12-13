@@ -2,6 +2,9 @@ import type {
   Actor,
   AdminStatus,
   DataSnapshot,
+  EventRecord,
+  EventStatus,
+  EventTypeRecord,
   ImportCommitInput,
   ImportCommitResult,
   InfoBlockRecord,
@@ -68,6 +71,42 @@ export type InfoBlockInput = {
   position: number;
 };
 
+export type CreateEventTypeInput = {
+  name: string;
+  description: string | null;
+};
+
+export type UpdateEventTypeInput = {
+  name?: string;
+  description?: string | null;
+  active?: boolean;
+};
+
+export type CreateEventEditionInput = {
+  eventTypeId: string;
+  editionYear: number;
+  name: string;
+  eventDate: string | null;
+  description: string | null;
+  adultPriceCents: number;
+  childPriceCents: number;
+  courtesyFree: boolean;
+  status: EventStatus;
+  includeInCurrentPeriod: boolean;
+};
+
+export type UpdateEventEditionInput = {
+  eventTypeId?: string;
+  editionYear?: number;
+  name?: string;
+  eventDate?: string | null;
+  description?: string | null;
+  adultPriceCents?: number;
+  childPriceCents?: number;
+  courtesyFree?: boolean;
+  status?: EventStatus;
+};
+
 export interface DataStore {
   readonly kind: 'json' | 'supabase';
   snapshot(): Promise<DataSnapshot>;
@@ -97,6 +136,20 @@ export interface DataStore {
    * A seleção substitui a anterior por completo e exige ao menos uma edição.
    */
   setCurrentPeriod(eventIds: string[], actor: Actor): Promise<{ eventIds: string[] }>;
+  createEventType(input: CreateEventTypeInput, actor: Actor): Promise<EventTypeRecord>;
+  updateEventType(
+    id: string,
+    input: UpdateEventTypeInput,
+    actor: Actor,
+  ): Promise<EventTypeRecord>;
+  /** Exclui apenas tipos sem edições; o histórico nunca é apagado. */
+  deleteEventType(id: string, actor: Actor): Promise<void>;
+  createEventEdition(input: CreateEventEditionInput, actor: Actor): Promise<EventRecord>;
+  updateEventEdition(
+    id: string,
+    input: UpdateEventEditionInput,
+    actor: Actor,
+  ): Promise<EventRecord>;
   createEmployee(name: string, actor: Actor): Promise<{ id: string; name: string }>;
   updateEmployee(
     id: string,

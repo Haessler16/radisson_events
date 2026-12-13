@@ -181,13 +181,19 @@ test('preço histórico já sinalizado não vira atualização falsa ao reimport
       snapshot.employees,
       snapshot.legacyFinancials,
     );
+    const event = snapshot.events.find((item) => item.id === eventId);
+    assert.ok(event);
     const preview = parseImportSheet(
       workbookWithData([
         [1, '', 'Cliente Importação Um', 0, 0, 2, 'SIM', 2000, 800, 1200, '900000001', '(43) 8416-6734', 'Leandro'],
       ]),
       'RESERVAS NATAL 2026.xlsx',
       index,
-      { eventId },
+      {
+        eventId,
+        adultPriceCents: event.adultPriceCents,
+        childPriceCents: event.childPriceCents,
+      },
     );
     assert.ok(preview.rows[0].flags.includes('historical_price_differs_from_current'));
     assert.equal(preview.rows[0].action, 'unchanged');

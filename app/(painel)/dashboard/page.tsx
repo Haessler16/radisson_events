@@ -78,11 +78,12 @@ export default function DashboardPage() {
   }, [filtered]);
 
   const byEvent = useMemo(() => {
-    return currentEvents.map((event) => {
+    return currentEvents.map((event, index) => {
       const rows = filtered.filter((reservation) => reservation.eventId === event.id);
       return {
         event,
-        isNatal: resolveEventType(event, data?.eventTypes ?? []).slug === 'natal',
+        type: resolveEventType(event, data?.eventTypes ?? []),
+        dotClass: index % 2 === 0 ? 'bg-gold' : 'bg-olive',
         count: rows.length,
         people: rows.reduce((sum, reservation) => sum + reservation.guestsTotal, 0),
         total: rows.reduce((sum, reservation) => sum + reservation.totalCents, 0),
@@ -262,14 +263,12 @@ export default function DashboardPage() {
             <span className="text-[10px] text-faint">Filtro atual</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {byEvent.map(({ event, isNatal, count, people, total, paid }) => (
-              <div
-                key={event.id}
-                className={`rounded-xl p-4 ${isNatal ? 'bg-natal-soft' : 'bg-surface-soft'}`}
-              >
-                <div className="flex items-center gap-2 text-xs text-danger">
-                  <span className={`w-2 h-2 rounded-full ${isNatal ? 'bg-natal' : 'bg-reveillon'}`} />
-                  {eventLabel(event)}
+            {byEvent.map(({ event, type, dotClass, count, people, total, paid }) => (
+              <div key={event.id} className="rounded-xl p-4 bg-surface-soft">
+                <div className="flex items-center gap-2 text-xs text-ink-soft">
+                  <span className={`w-2 h-2 rounded-full ${dotClass}`} aria-hidden />
+                  <span className="font-semibold">{eventLabel(event)}</span>
+                  <span className="text-faint">· {type.name}</span>
                 </div>
                 <div className="text-2xl font-semibold mt-3">{count}</div>
                 <div className="text-[12px] text-muted">reservas · {people} pessoas</div>

@@ -11,6 +11,9 @@ import {
   type ImportPreview,
   type ImportPreviewRow,
 } from './parse.ts';
+import { slugifyEventName } from '../domain/event-management.ts';
+import { editionYear as resolveEditionYear } from '../domain/event-period.ts';
+import type { EventRecord } from '../domain/types.ts';
 
 /** Pasta raiz escolhida pelo usuário (biblioteca SharePoint sincronizada). */
 export const SYNC_ROOT_FOLDER = '00 - CEIAS_2026';
@@ -53,6 +56,35 @@ export const SYNC_TARGETS: SyncTarget[] = [
     relativePath: '2026/2 - CEIA REVEILLON/RESERVAS REVEILLON 2026.xlsx',
   },
 ];
+
+/**
+ * Resolve a edição de destino de um alvo fixo de sincronização.
+ *
+ * Os dois destinos continuam sendo exatamente Natal 2026 e Réveillon 2026.
+ * A resolução prefere o slug estável (`natal-2026`) para não depender do nome
+ * visível, que pode ser personalizado na gestão de eventos. O fallback por
+ * nome preserva o comportamento anterior em bases antigas. Em ambos os casos
+ * o ano da edição precisa ser o do alvo: uma edição histórica de mesmo nome
+ * (Natal 2025) nunca é escolhida no lugar da edição atual.
+ */
+export function resolveSyncTargetEventId(
+  target: SyncTarget,
+  events: Pick<
+    EventRecord,
+    'id' | 'slug' | 'name' | 'editionYear' | 'eventDate' | 'createdAt'
+  >[],
+): string | null {
+  const expectedSlug = slugifyEventName(target.label);
+  const expectedYear = Number(/(\d{4})/.exec(target.label)?.[1] ?? 0);
+  const matchesYear = (event: (typeof events)[number]): boolean =>
+    !expectedYear || resolveEditionYear(event) === expectedYear;
+
+  return (
+    events.find((event) => event.slug === expectedSlug && matchesYear(event))?.id ??
+    events.find((event) => event.name === target.eventName && matchesYear(event))?.id ??
+    null
+  );
+}
 
 /** Normaliza nomes de pasta/arquivo para comparação tolerante a acentos e caixa. */
 export function normalizeEntryName(value: string): string {

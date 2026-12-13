@@ -11,6 +11,7 @@ import {
   FolderSync,
   History,
   LayoutDashboard,
+  Layers,
   LogOut,
   Menu,
   RefreshCw,
@@ -24,6 +25,7 @@ import { ThemeToggle } from './ui/theme-toggle';
 
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/eventos', label: 'Eventos', icon: Layers },
   { href: '/reservas', label: 'Reservas', icon: CalendarDays },
   { href: '/informacoes', label: 'Informações', icon: BookOpen },
   { href: '/funcionarios', label: 'Funcionários', icon: Users },

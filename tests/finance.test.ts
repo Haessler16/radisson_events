@@ -4,10 +4,8 @@ import {
   buildReservationView,
   deriveStatus,
   formatMoney,
-  PRICE_TABLE,
   summarizePayments,
   totalForCounts,
-  totalForEventName,
 } from '../lib/domain/pricing.ts';
 import type {
   EventRecord,
@@ -15,8 +13,13 @@ import type {
   ReservationRecord,
 } from '../lib/domain/types.ts';
 
-const natal = PRICE_TABLE.Natal;
-const reveillon = PRICE_TABLE['Réveillon'];
+// Preços comerciais vigentes em 2026, por edição (nunca por nome fixo).
+const natal = { adultCents: 89650, childCents: 44825 };
+const reveillon = { adultCents: 108900, childCents: 54450 };
+
+function totalFor(prices: { adultCents: number; childCents: number }, adults: number, children: number) {
+  return totalForCounts(adults, children, prices.adultCents, prices.childCents);
+}
 
 function status(overrides: Partial<Parameters<typeof deriveStatus>[0]> = {}) {
   return deriveStatus({
@@ -34,12 +37,12 @@ function status(overrides: Partial<Parameters<typeof deriveStatus>[0]> = {}) {
 
 test('calcula total em centavos sem ponto flutuante', () => {
   assert.equal(totalForCounts(2, 1, natal.adultCents, natal.childCents), 224125);
-  assert.equal(totalForEventName('Natal', 2, 1), 224125);
-  assert.equal(totalForEventName('Réveillon', 2, 1), 272250);
+  assert.equal(totalFor(natal, 2, 1), 224125);
+  assert.equal(totalFor(reveillon, 2, 1), 272250);
 });
 
 test('zero convidados resulta em total zero e status pendente', () => {
-  assert.equal(totalForEventName('Natal', 0, 0), 0);
+  assert.equal(totalFor(natal, 0, 0), 0);
   assert.equal(status({ totalCents: 0, adults: 0, children: 0, courtesy: 0 }), 'Aguardando pagamento');
 });
 
@@ -51,12 +54,12 @@ test('somente cortesia é total zero com status pago', () => {
 test('meia entrada infantil usa o preço de criança configurado', () => {
   assert.equal(natal.childCents, Math.round(natal.adultCents / 2));
   assert.equal(reveillon.childCents, Math.round(reveillon.adultCents / 2));
-  assert.equal(totalForEventName('Natal', 0, 1), 44825);
+  assert.equal(totalFor(natal, 0, 1), 44825);
 });
 
 test('alteração de evento recalcula o total para reserva não histórica', () => {
-  const before = totalForEventName('Natal', 2, 0);
-  const after = totalForEventName('Réveillon', 2, 0);
+  const before = totalFor(natal, 2, 0);
+  const after = totalFor(reveillon, 2, 0);
   assert.equal(before, 179300);
   assert.equal(after, 217800);
   assert.notEqual(before, after);

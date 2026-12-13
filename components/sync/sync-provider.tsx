@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { useApp } from '@/components/app-provider';
 import {
+  resolveSyncTargetEventId,
   SYNC_TARGETS,
   type SyncFileKey,
   type SyncTarget,
@@ -172,7 +173,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   );
 
   const resolveEventId = useCallback((target: SyncTarget): string | null => {
-    return eventsRef.current.find((event) => event.name === target.eventName)?.id ?? null;
+    return resolveSyncTargetEventId(target, eventsRef.current);
   }, []);
 
   const runCheck = useCallback(

@@ -6,6 +6,18 @@ import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
 import { StatusPill } from '../ui/status-pill';
 
+/** Cores neutras alternadas por edição; não dependem do nome do evento. */
+const EVENT_PILL_TONES = [
+  'bg-danger-soft text-danger',
+  'bg-olive-soft text-olive',
+  'bg-gold-soft text-ink',
+] as const;
+
+function eventTone(eventSlug: string): string {
+  const sum = [...eventSlug].reduce((total, char) => total + char.charCodeAt(0), 0);
+  return EVENT_PILL_TONES[sum % EVENT_PILL_TONES.length];
+}
+
 export function ReservationTable({
   items,
   onEdit,
@@ -60,11 +72,7 @@ export function ReservationTable({
                 </td>
                 <td>
                   <span
-                    className={`pill ${
-                      reservation.eventName === 'Natal'
-                        ? 'bg-danger-soft text-danger'
-                        : 'bg-olive-soft text-olive'
-                    }`}
+                    className={`pill ${eventTone(reservation.eventSlug || reservation.eventName)}`}
                   >
                     {reservation.eventName}
                   </span>

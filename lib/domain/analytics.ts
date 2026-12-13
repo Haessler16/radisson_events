@@ -74,8 +74,6 @@ export type EditionOption = {
   label: string;
 };
 
-const REVEILLON_PATTERN = /reveillon|réveillon|ano novo/i;
-
 const FINANCIAL_REVIEW_FLAGS = [
   'pagamento_vazio',
   'pagamento_texto',
@@ -115,12 +113,9 @@ export function resolveEventType(
   );
   if (byName) return { id: byName.id, slug: byName.slug, name: byName.name };
 
-  const nameKeyForSlug = normalizeEventKey(event.name).replace(/[^a-z0-9]+/g, '-');
-  const slug = REVEILLON_PATTERN.test(event.name)
-    ? 'reveillon'
-    : nameKeyForSlug.includes('natal')
-      ? 'natal'
-      : nameKeyForSlug.replace(/^-|-$/g, '') || 'evento';
+  // Fallback para dados antigos sem `event_type_id`: deriva o slug do nome,
+  // sem reconhecer tipos específicos. Tipos novos funcionam automaticamente.
+  const slug = normalizeEventKey(event.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'evento';
   return {
     id: event.eventTypeId ?? `tipo:${slug}`,
     slug,
