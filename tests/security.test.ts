@@ -616,3 +616,98 @@ test('migration 0012 mantém RLS de tipos e transação de estado serializada', 
   assert.match(sql, /last_current_edition/);
   assert.match(sql, /grant execute on function public\.change_event_edition_status/i);
 });
+
+test('migration 0012 normaliza o período e aborta se ele ficar vazio', async () => {
+  const sql = await fs.readFile(
+    path.resolve('supabase/migrations/0012_event_type_permissions_and_status_transition.sql'),
+    'utf8',
+  );
+
+  const normalization = sql.search(
+    /update public\.events\s+set is_current_period = false\s+where is_current_period = true\s+and status in \('closed', 'archived'\);/i,
+  );
+  const guard = sql.search(/do \$\$\s*begin\s*if not exists/i);
+  const constraint = sql.search(/add constraint events_current_period_status_check/i);
+  const finalCommit = sql.lastIndexOf('commit;');
+
+  assert.ok(normalization >= 0, 'normalização de closed/archived deve existir');
+  assert.ok(guard >= 0, 'guarda do período vazio deve existir');
+  assert.ok(
+    normalization < guard,
+    'a checagem deve rodar DEPOIS da normalização',
+  );
+  assert.ok(guard < constraint, 'a guarda deve abortar antes de finalizar a migration');
+  assert.ok(guard < finalCommit, 'a guarda deve estar dentro da transação');
+
+  const guardBlock = sql.slice(guard, constraint);
+  assert.match(
+    guardBlock,
+    /where is_current_period = true\s+and status not in \('closed', 'archived'\)/i,
+    'a guarda exige ao menos uma edição válida no período',
+  );
+  assert.match(guardBlock, /raise exception/i);
+  assert.match(guardBlock, /is_current_period = true/i);
+
+  // A normalização só toca a flag derivada em events. Reservas, pagamentos e
+  // valores históricos não podem aparecer em nenhuma escrita desta migration.
+  assert.doesNotMatch(
+    sql,
+    /\b(insert into|update|delete from)\s+public\.(reservations|payments|reservation_legacy_financials)\b/i,
+  );
+  // Não pode haver commit intermediário antes da guarda.
+  assert.doesNotMatch(sql.slice(0, guard), /\bcommit;/i);
+});
+
+test('modelo da invariante: período válido continua, período vazio aborta', () => {
+  type Edition = {
+    id: string;
+    status: 'planning' | 'open' | 'closed' | 'archived';
+    isCurrentPeriod: boolean;
+  };
+
+  // Espelha o contrato SQL da migration 0012: primeiro remove closed/archived
+  // do período e depois exige ao menos uma edição válida. Em caso de falha, a
+  // transação inteira é desfeita (nada é devolvido).
+  function normalizeAndCheck(input: Edition[]): Edition[] {
+    const normalized = input.map((edition) =>
+      edition.isCurrentPeriod && ['closed', 'archived'].includes(edition.status)
+        ? { ...edition, isCurrentPeriod: false }
+        : { ...edition },
+    );
+    const hasValid = normalized.some(
+      (edition) =>
+        edition.isCurrentPeriod && !['closed', 'archived'].includes(edition.status),
+    );
+    if (!hasValid) throw new Error('período operacional vazio');
+    return normalized;
+  }
+
+  const withValid = normalizeAndCheck([
+    { id: 'a', status: 'open', isCurrentPeriod: true },
+    { id: 'b', status: 'closed', isCurrentPeriod: true },
+  ]);
+  assert.deepEqual(
+    withValid.filter((edition) => edition.isCurrentPeriod).map((edition) => edition.id),
+    ['a'],
+  );
+
+  assert.throws(
+    () =>
+      normalizeAndCheck([
+        { id: 'a', status: 'closed', isCurrentPeriod: true },
+        { id: 'b', status: 'archived', isCurrentPeriod: true },
+      ]),
+    /vazio/,
+  );
+
+  const multiple = normalizeAndCheck([
+    { id: 'a', status: 'open', isCurrentPeriod: true },
+    { id: 'b', status: 'planning', isCurrentPeriod: true },
+    { id: 'c', status: 'archived', isCurrentPeriod: true },
+  ]);
+  assert.deepEqual(
+    multiple.filter((edition) => edition.isCurrentPeriod).map((edition) => edition.id),
+    ['a', 'b'],
+    'todas as edições válidas permanecem no período',
+  );
+});

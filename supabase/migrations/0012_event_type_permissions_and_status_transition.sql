@@ -13,7 +13,9 @@
 --   2. Reforça no banco a invariante do período operacional:
 --        edição encerrada ou arquivada nunca fica com is_current_period = true.
 --      Edições legadas nesse estado são retiradas do período (o estado
---      comercial em si não é alterado e nenhuma reserva é tocada).
+--      comercial em si não é alterado e nenhuma reserva é tocada). Em
+--      seguida, a migration exige que ainda exista ao menos uma edição
+--      válida no período; caso contrário, aborta e reverte tudo.
 --
 --   3. Cria `change_event_edition_status`, transacional e serializada pelo
 --      MESMO advisory lock de `set_current_period` (0010):
@@ -72,6 +74,26 @@ update public.events
 set is_current_period = false
 where is_current_period = true
   and status in ('closed', 'archived');
+
+-- Depois da normalização, o período NÃO pode ficar vazio. Se todas as
+-- edições que estavam no período eram encerradas/arquivadas, a exceção
+-- abaixo cancela a transação inteira: a normalização acima é desfeita, a
+-- migration não é aplicada e nenhum estado comercial é escolhido
+-- automaticamente.
+do $$
+begin
+  if not exists (
+    select 1
+    from public.events
+    where is_current_period = true
+      and status not in ('closed', 'archived')
+  ) then
+    raise exception
+      'A migration 0012 não pode ser aplicada: o período operacional ficaria vazio após remover edições encerradas ou arquivadas. Inclua ao menos uma edição em planejamento ou aberta no período atual (is_current_period = true) antes de aplicar esta migration.'
+      using errcode = '23514';
+  end if;
+end;
+$$;
 
 alter table public.events
   drop constraint if exists events_current_period_not_archived;
