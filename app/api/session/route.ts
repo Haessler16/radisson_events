@@ -41,6 +41,9 @@ export async function GET(request: Request) {
           store: storeKind(),
           demoMode: storeKind() === 'json',
           method: supabaseConfigured() ? 'supabase' : pinAuthEnabled() ? 'pin' : 'open',
+          // Papel lido no servidor. A interface apenas oculta ações; a
+          // autorização real acontece em cada rota e no RLS.
+          role: identity?.role ?? null,
         },
         { headers },
       );

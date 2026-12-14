@@ -31,7 +31,8 @@ export type RouteContext = {
 };
 
 export type RouteOptions = {
-  auth?: 'required' | 'optional';
+  /** `admin` exige sessão válida E papel administrativo (401 vs 403). */
+  auth?: 'required' | 'optional' | 'admin';
   rateLimit?: RateLimitRule & { scope?: 'ip' | 'user' };
   /** Somente para rotas que estabelecem a sessão (antes de existir CSRF). */
   skipCsrf?: boolean;
@@ -41,6 +42,29 @@ export type RouteOptions = {
    */
   skipOriginCheck?: boolean;
 };
+
+export type AuthorizationFailure = { status: 401 | 403; message: string };
+
+/**
+ * Separa autenticação (401) de autorização (403). É pura para poder ser
+ * testada sem rede; `handleRoute` usa exatamente esta regra.
+ */
+export function authorizationFailure(
+  identity: RequestIdentity | null,
+  auth: RouteOptions['auth'] = 'required',
+): AuthorizationFailure | null {
+  if ((auth ?? 'required') === 'optional') return null;
+  if (!identity) {
+    return { status: 401, message: 'Sessão expirada ou não autenticada.' };
+  }
+  if (auth === 'admin' && identity.role !== 'admin') {
+    return {
+      status: 403,
+      message: 'Apenas administradores podem executar esta operação.',
+    };
+  }
+  return null;
+}
 
 export function json(data: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -93,10 +117,12 @@ export function resolveActor(request: Request, identity: RequestIdentity | null)
 
 async function authorize(request: Request, options: RouteOptions, requestId: string) {
   const identity = await getRequestIdentity(request);
+  const failure = authorizationFailure(identity, options.auth);
 
-  if ((options.auth ?? 'required') === 'required' && !identity) {
+  // 401 antes de CSRF: sem sessão não há token vinculado para validar.
+  if (failure?.status === 401) {
     securityLog('authz.denied', { requestId, reason: 'unauthenticated', path: new URL(request.url).pathname });
-    throw new AppError('Sessão expirada ou não autenticada.', 401);
+    throw new AppError(failure.message, 401);
   }
 
   if (identity && isMutation(request.method) && !options.skipCsrf) {
@@ -105,6 +131,12 @@ async function authorize(request: Request, options: RouteOptions, requestId: str
       securityLog('csrf.rejected', { requestId, path: new URL(request.url).pathname });
       throw new ForbiddenError('Requisição não autorizada: token CSRF ausente ou inválido.');
     }
+  }
+
+  // 403 depois do CSRF: o operador está autenticado, mas não autorizado.
+  if (failure?.status === 403) {
+    securityLog('authz.denied', { requestId, reason: 'forbidden', path: new URL(request.url).pathname });
+    throw new AppError(failure.message, 403);
   }
 
   if (options.rateLimit) {

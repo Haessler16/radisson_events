@@ -73,7 +73,6 @@ export type EventRecord = {
   eventDate: string;
   adultPriceCents: number;
   childPriceCents: number;
-  courtesyFree: boolean;
   createdAt: string;
   eventTypeId?: string | null;
   editionYear?: number | null;

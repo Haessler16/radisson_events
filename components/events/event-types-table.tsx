@@ -5,12 +5,14 @@ export function EventTypesTable({
   types,
   editionCounts,
   busyId,
+  canManage,
   onEdit,
   onToggle,
 }: {
   types: EventTypeRecord[];
   editionCounts: Record<string, number>;
   busyId: string | null;
+  canManage: boolean;
   onEdit: (type: EventTypeRecord) => void;
   onToggle: (type: EventTypeRecord) => void;
 }) {
@@ -53,28 +55,30 @@ export function EventTypesTable({
                   </span>
                 </td>
                 <td>
-                  <div className="flex justify-end gap-1">
-                    <button
-                      type="button"
-                      className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
-                      onClick={() => onEdit(type)}
-                    >
-                      <Pencil size={12} /> Editar
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
-                      onClick={() => onToggle(type)}
-                      disabled={busyId === type.id}
-                    >
-                      {busyId === type.id ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : (
-                        <Power size={12} />
-                      )}
-                      {type.active ? 'Desativar' : 'Ativar'}
-                    </button>
-                  </div>
+                  {canManage && (
+                    <div className="flex justify-end gap-1">
+                      <button
+                        type="button"
+                        className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
+                        onClick={() => onEdit(type)}
+                      >
+                        <Pencil size={12} /> Editar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
+                        onClick={() => onToggle(type)}
+                        disabled={busyId === type.id}
+                      >
+                        {busyId === type.id ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Power size={12} />
+                        )}
+                        {type.active ? 'Desativar' : 'Ativar'}
+                      </button>
+                    </div>
+                  )}
                 </td>
               </tr>
             );

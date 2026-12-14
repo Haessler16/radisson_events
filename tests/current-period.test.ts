@@ -91,3 +91,66 @@ test('mudança de período gera registro de auditoria', async () => {
     assert.equal(audit.actorEmployeeId, actor.employeeId);
   });
 });
+
+test('fechar a última edição atual é rejeitado e não altera nada', async () => {
+  await withStore(async ({ store, actor, eventSlug }) => {
+    const natal2026 = eventSlug('natal-2026');
+    await store.setCurrentPeriod([natal2026], actor);
+
+    await assert.rejects(
+      store.updateEventEdition(natal2026, { status: 'closed' }, actor),
+      (error: unknown) => {
+        assert.equal(
+          (error as Error).message,
+          'Não é possível encerrar ou arquivar a última edição do período operacional. Adicione outra edição aberta ao período atual antes de continuar.',
+        );
+        return true;
+      },
+    );
+
+    const snapshot = await store.snapshot();
+    const event = snapshot.events.find((item) => item.id === natal2026);
+    assert.equal(event?.status, 'open');
+    assert.equal(event?.isCurrentPeriod, true, 'o período não pode ficar vazio');
+  });
+});
+
+test('fechar uma edição com outra válida no período é permitido e a retira', async () => {
+  await withStore(async ({ store, actor, eventSlug }) => {
+    const natal2026 = eventSlug('natal-2026');
+    const reveillon2026 = eventSlug('reveillon-2026');
+    await store.setCurrentPeriod([natal2026, reveillon2026], actor);
+
+    const closed = await store.updateEventEdition(natal2026, { status: 'closed' }, actor);
+    assert.equal(closed.status, 'closed');
+    assert.equal(closed.isCurrentPeriod, false);
+
+    const snapshot = await store.snapshot();
+    const current = snapshot.events.filter((event) => event.isCurrentPeriod);
+    assert.deepEqual(current.map((event) => event.id), [reveillon2026]);
+    assert.equal(current[0].status, 'open');
+  });
+});
+
+test('nunca deixa o período vazio sob fechamento concorrente', async () => {
+  await withStore(async ({ store, actor, eventSlug }) => {
+    const natal2026 = eventSlug('natal-2026');
+    const reveillon2026 = eventSlug('reveillon-2026');
+    await store.setCurrentPeriod([natal2026, reveillon2026], actor);
+
+    const results = await Promise.allSettled([
+      store.updateEventEdition(natal2026, { status: 'archived' }, actor),
+      store.updateEventEdition(reveillon2026, { status: 'closed' }, actor),
+    ]);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+
+    const snapshot = await store.snapshot();
+    const current = snapshot.events.filter((event) => event.isCurrentPeriod);
+    assert.equal(current.length, 1);
+    assert.notEqual(current[0].status, 'closed');
+    assert.notEqual(current[0].status, 'archived');
+  });
+});

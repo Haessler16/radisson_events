@@ -24,6 +24,8 @@ type SessionInfo = {
   store: 'json' | 'supabase';
   demoMode: boolean;
   method: 'supabase' | 'pin' | 'open';
+  /** Papel calculado no servidor. A interface só oculta ações; a autorização é no servidor. */
+  role: 'admin' | 'operator' | null;
 };
 
 type AppContextValue = {

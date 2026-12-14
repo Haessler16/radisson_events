@@ -70,7 +70,6 @@ function edition(overrides: Partial<EventRecord> = {}): EventRecord {
     eventDate: '2026-12-24',
     adultPriceCents: 10000,
     childPriceCents: 5000,
-    courtesyFree: true,
     createdAt: '2026-01-01T00:00:00.000Z',
     eventTypeId: 'tipo',
     editionYear: 2026,
@@ -161,7 +160,6 @@ test('schema de edição assume planejamento e fora do período atual', () => {
   const payload = editionPayload('11111111-1111-4111-8111-111111111111');
   assert.equal(payload.status, 'planning');
   assert.equal(payload.includeInCurrentPeriod, false);
-  assert.equal(payload.courtesyFree, true);
   assert.equal(payload.eventDate, null);
   assert.throws(() => eventEditionCreateSchema.parse({ eventTypeId: 'x' }), /uuid/i);
   assert.doesNotThrow(() => eventTypeCreateSchema.parse({ name: 'Dia das Mães' }));

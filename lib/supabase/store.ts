@@ -23,6 +23,13 @@ import { computeEditionMetrics } from '../domain/analytics.ts';
 import { buildSnapshot, type StoreData } from '../store/seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from '../store/audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
+import {
+  LAST_CURRENT_EDITION_MESSAGE,
+  hasAnotherCurrentEdition,
+  importBlockedReason,
+  isPeriodEligible,
+  newReservationBlockedReason,
+} from '../domain/event-status.ts';
 import { normalizeEmployeeKey } from '../domain/employees.ts';
 import type {
   CreateEventEditionInput,
@@ -112,14 +119,9 @@ function validateEventStatus(status: EventStatus): void {
   }
 }
 
-function assertEventAcceptsNewReservation(event: { status?: string }): void {
-  const status = event.status ?? 'open';
-  if (status === 'closed') {
-    throw new AppError('A edição está encerrada e não aceita novas reservas.', 422);
-  }
-  if (status === 'archived') {
-    throw new AppError('A edição está arquivada e não aceita novas reservas.', 422);
-  }
+function assertEventAcceptsNewReservation(event: { status?: EventRecord['status'] }): void {
+  const reason = newReservationBlockedReason(event);
+  if (reason) throw new AppError(reason, 422);
 }
 
 /**
@@ -143,23 +145,9 @@ function assertReservationOperational(
   }
 }
 
-function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
-  const status = event.status ?? 'open';
-  if (status === 'closed') {
-    throw new AppError('A edição está encerrada e não aceita importações.', 422);
-  }
-  if (status === 'archived' && !historical) {
-    throw new AppError(
-      'A edição está arquivada. Marque a importação como histórica para continuar.',
-      422,
-    );
-  }
-  if (status !== 'archived' && historical) {
-    throw new AppError(
-      'Importação histórica só é permitida em edição arquivada. Desmarque a opção ou escolha a edição histórica correta.',
-      422,
-    );
-  }
+function assertEventAcceptsImport(event: { status?: EventRecord['status'] }, historical: boolean): void {
+  const reason = importBlockedReason(event, historical);
+  if (reason) throw new AppError(reason, 422);
 }
 
 export class SupabaseStore implements DataStore {
@@ -775,7 +763,7 @@ export class SupabaseStore implements DataStore {
     validateEditionYear(input.editionYear);
     validateEventPrices(input.adultPriceCents, input.childPriceCents);
     validateEventStatus(input.status);
-    if (input.includeInCurrentPeriod && ['closed', 'archived'].includes(input.status)) {
+    if (input.includeInCurrentPeriod && !isPeriodEligible({ status: input.status })) {
       throw new AppError(
         'Uma edição encerrada ou arquivada não pode entrar no período operacional atual.',
         422,
@@ -815,7 +803,6 @@ export class SupabaseStore implements DataStore {
       eventDate: input.eventDate ?? '',
       adultPriceCents: input.adultPriceCents,
       childPriceCents: input.childPriceCents,
-      courtesyFree: input.courtesyFree,
       createdAt: now,
       eventTypeId: type.id,
       editionYear: input.editionYear,
@@ -830,7 +817,6 @@ export class SupabaseStore implements DataStore {
       event_date: input.eventDate ?? null,
       adult_price_cents: record.adultPriceCents,
       child_price_cents: record.childPriceCents,
-      courtesy_free: record.courtesyFree,
       created_at: now,
       event_type_id: type.id,
       edition_year: record.editionYear,
@@ -908,6 +894,7 @@ export class SupabaseStore implements DataStore {
     validateEventPrices(adultPriceCents, childPriceCents);
     const status = input.status ?? before.status ?? 'open';
     validateEventStatus(status);
+    const statusChanged = status !== (before.status ?? 'open');
 
     if (
       hasDuplicateEdition(events, {
@@ -923,55 +910,111 @@ export class SupabaseStore implements DataStore {
       );
     }
 
+    // Pré-checagem para devolver a mensagem exata no caso comum. A RPC abaixo
+    // repete a validação sob lock, que é a garantia contra concorrência.
+    if (
+      statusChanged &&
+      !isPeriodEligible({ status }) &&
+      before.isCurrentPeriod === true &&
+      !hasAnotherCurrentEdition(events, id)
+    ) {
+      throw new AppError(LAST_CURRENT_EDITION_MESSAGE, 422);
+    }
+
     const updated: EventRecord = {
       ...before,
       name,
       eventDate: input.eventDate === undefined ? before.eventDate : input.eventDate ?? '',
       adultPriceCents,
       childPriceCents,
-      courtesyFree:
-        typeof input.courtesyFree === 'boolean' ? input.courtesyFree : before.courtesyFree,
       eventTypeId: nextTypeId,
       editionYear: editionYearValue,
       status,
       description:
         input.description === undefined ? before.description : input.description?.trim() || null,
       // Encerrada/arquivada nunca continua no período atual.
-      isCurrentPeriod:
-        status === 'closed' || status === 'archived' ? false : before.isCurrentPeriod === true,
+      isCurrentPeriod: isPeriodEligible({ status })
+        ? before.isCurrentPeriod === true
+        : false,
     };
+
+    // A transição de estado e a saída do período atual são uma única operação
+    // transacional no PostgreSQL (migration 0012). O PATCH abaixo não mexe em
+    // `status` nem em `is_current_period` quando a RPC já os atualizou.
+    let statusHandledByRpc = false;
+    if (statusChanged) {
+      let result: { ok?: boolean; code?: string; isCurrentPeriod?: boolean } | undefined;
+      try {
+        result = await this.rest.rpc('change_event_edition_status', {
+          p_event_id: id,
+          p_status: status,
+          p_actor_employee_id: actorContext.employeeId,
+          p_actor_user_id: actorContext.userId ?? null,
+          p_request_id: actorContext.requestId ?? null,
+        });
+      } catch (error) {
+        const missingFunction =
+          error instanceof AppError &&
+          (error.status === 404 ||
+            /could not find the function|schema cache|function public\./i.test(error.message));
+        if (missingFunction) {
+          throw new AppError(
+            'A alteração de estado da edição requer a migration 0012 aplicada no Supabase.',
+            503,
+          );
+        }
+        throw error;
+      }
+      if (result?.ok === false && result.code === 'last_current_edition') {
+        throw new AppError(LAST_CURRENT_EDITION_MESSAGE, 422);
+      }
+      if (result && typeof result.isCurrentPeriod === 'boolean') {
+        updated.isCurrentPeriod = result.isCurrentPeriod;
+      }
+      statusHandledByRpc = true;
+    }
 
     const patch: Record<string, unknown> = {
       name: updated.name,
       event_date: updated.eventDate || null,
       adult_price_cents: updated.adultPriceCents,
       child_price_cents: updated.childPriceCents,
-      courtesy_free: updated.courtesyFree,
       event_type_id: updated.eventTypeId,
       edition_year: updated.editionYear,
-      status: updated.status,
       description: updated.description,
-      is_current_period: updated.isCurrentPeriod,
+      ...(statusHandledByRpc
+        ? {}
+        : { status: updated.status, is_current_period: updated.isCurrentPeriod }),
     };
     await this.rest.update('events', `id=${eq(id)}`, patch);
-    await this.audit(
-      makeAudit({
-        entityType: 'event',
-        entityId: id,
-        action:
-          input.status && input.status !== before.status
-            ? 'estado_edicao_alterado'
-            : 'edicao_atualizada',
-        actor: actorContext,
-        beforeState: before,
-        afterState: updated,
-        metadata: {
-          precosAlterados:
-            before.adultPriceCents !== updated.adultPriceCents ||
-            before.childPriceCents !== updated.childPriceCents,
-        },
-      }),
-    );
+
+    // A RPC registra a transição de estado/periodo. Só emitimos um segundo log
+    // quando a mesma requisição também alterou outros campos da edição.
+    const otherFieldsChanged =
+      before.name !== updated.name ||
+      before.eventDate !== updated.eventDate ||
+      before.adultPriceCents !== updated.adultPriceCents ||
+      before.childPriceCents !== updated.childPriceCents ||
+      before.eventTypeId !== updated.eventTypeId ||
+      before.editionYear !== updated.editionYear ||
+      before.description !== updated.description;
+    if (!statusChanged || otherFieldsChanged) {
+      await this.audit(
+        makeAudit({
+          entityType: 'event',
+          entityId: id,
+          action: 'edicao_atualizada',
+          actor: actorContext,
+          beforeState: before,
+          afterState: updated,
+          metadata: {
+            precosAlterados:
+              before.adultPriceCents !== updated.adultPriceCents ||
+              before.childPriceCents !== updated.childPriceCents,
+          },
+        }),
+      );
+    }
     return updated;
   }
 

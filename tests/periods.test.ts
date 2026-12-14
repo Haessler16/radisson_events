@@ -17,7 +17,6 @@ function event(overrides: Partial<EventRecord> & Pick<EventRecord, 'id' | 'name'
     eventDate: '',
     adultPriceCents: 0,
     childPriceCents: 0,
-    courtesyFree: true,
     createdAt: '2026-11-01T12:00:00.000Z',
     status: 'open',
     editionYear: 2026,

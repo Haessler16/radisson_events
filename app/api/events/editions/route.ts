@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   return handleRoute(
     request,
     {
-      auth: 'required',
+      auth: 'admin',
       rateLimit: { bucket: 'events:editions:create', limit: 30, windowSeconds: 60 },
     },
     async ({ actor }) => {

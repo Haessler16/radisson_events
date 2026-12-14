@@ -22,6 +22,13 @@ import { computeEditionMetrics, legacyRowQuality } from '../domain/analytics.ts'
 import { buildSnapshot, createSeedData, STORE_SCHEMA_VERSION, type StoreData } from './seed.ts';
 import { AppError, makeAudit, requireReason, todayIsoDate } from './audit.ts';
 import { totalForCounts } from '../domain/pricing.ts';
+import {
+  LAST_CURRENT_EDITION_MESSAGE,
+  hasAnotherCurrentEdition,
+  importBlockedReason,
+  isPeriodEligible,
+  newReservationBlockedReason,
+} from '../domain/event-status.ts';
 import { normalizeEmployeeKey } from '../domain/employees.ts';
 import {
   extractBookingCodes,
@@ -191,17 +198,12 @@ function findEventType(data: StoreData, id: string): EventTypeRecord {
 
 /**
  * Regras de status aplicadas no servidor (nunca confiar no evento/flag do
- * navegador). Edições encerradas ou arquivadas não aceitam reservas novas;
- * importação em edição arquivada exige o fluxo histórico explícito.
+ * navegador). Somente `open` aceita reservas novas. Importação segue a matriz
+ * de `importBlockedReason` (planning/closed não importam; archived só histórico).
  */
-function assertEventAcceptsNewReservation(event: { status?: string }): void {
-  const status = event.status ?? 'open';
-  if (status === 'closed') {
-    throw new AppError('A edição está encerrada e não aceita novas reservas.', 422);
-  }
-  if (status === 'archived') {
-    throw new AppError('A edição está arquivada e não aceita novas reservas.', 422);
-  }
+function assertEventAcceptsNewReservation(event: { status?: EventRecord['status'] }): void {
+  const reason = newReservationBlockedReason(event);
+  if (reason) throw new AppError(reason, 422);
 }
 
 /**
@@ -224,23 +226,9 @@ function assertReservationOperational(
   }
 }
 
-function assertEventAcceptsImport(event: { status?: string }, historical: boolean): void {
-  const status = event.status ?? 'open';
-  if (status === 'closed') {
-    throw new AppError('A edição está encerrada e não aceita importações.', 422);
-  }
-  if (status === 'archived' && !historical) {
-    throw new AppError(
-      'A edição está arquivada. Marque a importação como histórica para continuar.',
-      422,
-    );
-  }
-  if (status !== 'archived' && historical) {
-    throw new AppError(
-      'Importação histórica só é permitida em edição arquivada. Desmarque a opção ou escolha a edição histórica correta.',
-      422,
-    );
-  }
+function assertEventAcceptsImport(event: { status?: EventRecord['status'] }, historical: boolean): void {
+  const reason = importBlockedReason(event, historical);
+  if (reason) throw new AppError(reason, 422);
 }
 
 function applyNewTotal(
@@ -761,7 +749,7 @@ export class JsonStore implements DataStore {
           409,
         );
       }
-      if (input.includeInCurrentPeriod && ['closed', 'archived'].includes(input.status)) {
+      if (input.includeInCurrentPeriod && !isPeriodEligible({ status: input.status })) {
         throw new AppError(
           'Uma edição encerrada ou arquivada não pode entrar no período operacional atual.',
           422,
@@ -780,7 +768,6 @@ export class JsonStore implements DataStore {
         eventDate: input.eventDate ?? '',
         adultPriceCents: input.adultPriceCents,
         childPriceCents: input.childPriceCents,
-        courtesyFree: input.courtesyFree,
         createdAt: new Date().toISOString(),
         eventTypeId: type.id,
         editionYear: input.editionYear,
@@ -867,23 +854,34 @@ export class JsonStore implements DataStore {
       ) {
         throw new AppError('Já existe outra edição deste tipo com o mesmo ano e nome.', 409);
       }
+
+      // Encerrar/arquivar a última edição do período atual deixaria o período
+      // vazio. A checagem e a escrita acontecem sob o mesmo `withLock`, então
+      // duas operações concorrentes não conseguem burlar a invariante.
+      const statusChanged = status !== (before.status ?? 'open');
+      if (
+        statusChanged &&
+        !isPeriodEligible({ status }) &&
+        before.isCurrentPeriod === true &&
+        !hasAnotherCurrentEdition(data.events, id)
+      ) {
+        throw new AppError(LAST_CURRENT_EDITION_MESSAGE, 422);
+      }
+
       const updated: EventRecord = {
         ...before,
         name,
         eventDate: input.eventDate === undefined ? before.eventDate : input.eventDate ?? '',
         adultPriceCents,
         childPriceCents,
-        courtesyFree:
-          typeof input.courtesyFree === 'boolean' ? input.courtesyFree : before.courtesyFree,
         eventTypeId: nextTypeId,
         editionYear: year,
         status,
         description:
           input.description === undefined ? before.description : input.description?.trim() || null,
-        isCurrentPeriod:
-          status === 'closed' || status === 'archived'
-            ? false
-            : before.isCurrentPeriod === true,
+        isCurrentPeriod: isPeriodEligible({ status })
+          ? before.isCurrentPeriod === true
+          : false,
       };
       data.events[index] = updated;
       data.auditLogs.push(

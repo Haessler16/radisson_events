@@ -13,7 +13,7 @@ export async function PATCH(
   return handleRoute(
     request,
     {
-      auth: 'required',
+      auth: 'admin',
       rateLimit: { bucket: 'events:editions:update', limit: 60, windowSeconds: 60 },
     },
     async ({ actor }) => {

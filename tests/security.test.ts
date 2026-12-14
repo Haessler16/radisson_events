@@ -29,7 +29,7 @@ import {
   neutralizeSpreadsheetFormula,
   safeDownloadFileName,
 } from '../lib/security/sanitize.ts';
-import { resolveActor } from '../lib/api.ts';
+import { authorizationFailure, resolveActor } from '../lib/api.ts';
 import {
   createReservationSchema,
   importCommitSchema,
@@ -365,6 +365,7 @@ test('atribuição: headers do cliente não definem identidade nem label', () =>
     method: 'supabase',
     userId: 'user-real',
     sessionId: 'user-real',
+    role: 'operator',
   });
   // Identidade vem da sessão.
   assert.equal(actor.userId, 'user-real');
@@ -577,4 +578,41 @@ test('importação idempotente no store local', async () => {
     await fs.rm(directory, { recursive: true, force: true });
     delete process.env.DATA_FILE;
   }
+});
+
+test('autorização separa 401 (sem sessão) de 403 (sem papel admin)', () => {
+  const operator = {
+    method: 'supabase' as const,
+    userId: 'user-1',
+    sessionId: 'user-1',
+    role: 'operator' as const,
+  };
+  const admin = { ...operator, role: 'admin' as const };
+
+  assert.equal(authorizationFailure(null, 'required')?.status, 401);
+  assert.equal(authorizationFailure(null, 'admin')?.status, 401);
+  assert.equal(authorizationFailure(operator, 'required'), null);
+  assert.equal(authorizationFailure(operator, 'optional'), null);
+  assert.equal(authorizationFailure(operator, 'admin')?.status, 403);
+  assert.equal(authorizationFailure(admin, 'admin'), null);
+  assert.equal(
+    authorizationFailure(operator, 'admin')?.message,
+    'Apenas administradores podem executar esta operação.',
+  );
+});
+
+test('migration 0012 mantém RLS de tipos e transação de estado serializada', async () => {
+  const sql = await fs.readFile(
+    path.resolve('supabase/migrations/0012_event_type_permissions_and_status_transition.sql'),
+    'utf8',
+  );
+  assert.match(sql, /drop policy if exists authenticated_access_event_types/i);
+  assert.match(sql, /create policy event_types_select_authenticated[\s\S]*?using \(true\)/i);
+  assert.match(sql, /create policy event_types_insert_admin[\s\S]*?public\.is_admin\(\)/i);
+  assert.match(sql, /create policy event_types_update_admin[\s\S]*?public\.is_admin\(\)/i);
+  assert.match(sql, /create policy event_types_delete_admin[\s\S]*?public\.is_admin\(\)/i);
+  assert.match(sql, /events_current_period_status_check/i);
+  assert.match(sql, /pg_advisory_xact_lock\(hashtext\('set_current_period'\)\)/i);
+  assert.match(sql, /last_current_edition/);
+  assert.match(sql, /grant execute on function public\.change_event_edition_status/i);
 });

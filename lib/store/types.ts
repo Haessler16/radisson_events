@@ -90,7 +90,6 @@ export type CreateEventEditionInput = {
   description: string | null;
   adultPriceCents: number;
   childPriceCents: number;
-  courtesyFree: boolean;
   status: EventStatus;
   includeInCurrentPeriod: boolean;
 };
@@ -103,7 +102,6 @@ export type UpdateEventEditionInput = {
   description?: string | null;
   adultPriceCents?: number;
   childPriceCents?: number;
-  courtesyFree?: boolean;
   status?: EventStatus;
 };
 

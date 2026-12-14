@@ -30,6 +30,12 @@ export type RequestIdentity = {
   userId: string | null;
   /** Valor estável por sessão, usado para vincular o token CSRF. */
   sessionId: string;
+  /**
+   * Papel de autorização. Supabase lê `user_roles` (sem linha = operator).
+   * PIN/demonstração existem apenas fora de produção e são tratados como admin
+   * para preservar o uso local; em produção o PIN é desabilitado.
+   */
+  role: 'admin' | 'operator';
 };
 
 function bytesToHex(bytes: ArrayBuffer): string {
@@ -133,7 +139,12 @@ export async function getRequestIdentity(request: Request): Promise<RequestIdent
     try {
       const session = await getRequestSession(request);
       if (session?.userId) {
-        return { method: 'supabase', userId: session.userId, sessionId: session.userId };
+        return {
+          method: 'supabase',
+          userId: session.userId,
+          sessionId: session.userId,
+          role: session.role,
+        };
       }
     } catch {
       // segue para o modo de demonstração (fora de produção)
@@ -143,14 +154,14 @@ export async function getRequestIdentity(request: Request): Promise<RequestIdent
   if (pinAuthEnabled()) {
     const token = readCookieValue(request, COOKIE_NAME);
     if (token && (await verifySessionToken(token))) {
-      return { method: 'pin', userId: null, sessionId: token };
+      return { method: 'pin', userId: null, sessionId: token, role: 'admin' };
     }
   }
 
   // Demonstração local (nunca em produção): sessão fixa por processo, somente
   // para que o pipeline de CSRF/rate limiting continue ativo nos testes manuais.
   if (demoModeAllowed()) {
-    return { method: 'demo', userId: null, sessionId: 'demo-local' };
+    return { method: 'demo', userId: null, sessionId: 'demo-local', role: 'admin' };
   }
 
   return null;

@@ -12,7 +12,7 @@ export async function PATCH(
 ) {
   return handleRoute(
     request,
-    { auth: 'required', rateLimit: { bucket: 'events:types:update', limit: 60, windowSeconds: 60 } },
+    { auth: 'admin', rateLimit: { bucket: 'events:types:update', limit: 60, windowSeconds: 60 } },
     async ({ actor }) => {
       const { id } = await context.params;
       if (!UUID_PATTERN.test(id)) {
@@ -32,7 +32,7 @@ export async function DELETE(
 ) {
   return handleRoute(
     request,
-    { auth: 'required', rateLimit: { bucket: 'events:types:delete', limit: 20, windowSeconds: 60 } },
+    { auth: 'admin', rateLimit: { bucket: 'events:types:delete', limit: 20, windowSeconds: 60 } },
     async ({ actor }) => {
       const { id } = await context.params;
       if (!UUID_PATTERN.test(id)) {

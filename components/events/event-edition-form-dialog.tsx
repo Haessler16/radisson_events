@@ -66,7 +66,6 @@ export function EventEditionFormDialog({
   const [childPrice, setChildPrice] = useState(
     edition ? centsToInput(edition.childPriceCents) : '',
   );
-  const [courtesyFree, setCourtesyFree] = useState(edition?.courtesyFree ?? true);
   const [status, setStatus] = useState<EventStatus>(edition?.status ?? 'planning');
   const [includeInCurrentPeriod, setIncludeInCurrentPeriod] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,7 +181,6 @@ export function EventEditionFormDialog({
             description: description.trim() || null,
             adultPriceCents: adultCents,
             childPriceCents: childCents,
-            courtesyFree,
             status,
           },
         );
@@ -198,7 +196,6 @@ export function EventEditionFormDialog({
           description: description.trim() || null,
           adultPriceCents: adultCents,
           childPriceCents: childCents,
-          courtesyFree,
           status,
           includeInCurrentPeriod,
         });
@@ -458,24 +455,19 @@ export function EventEditionFormDialog({
             </div>
           </div>
 
-          <label className="flex items-start gap-2 rounded-xl border border-line bg-surface-soft px-3 py-2.5 text-xs">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={courtesyFree}
-              onChange={(event) => setCourtesyFree(event.target.checked)}
-            />
+          <div className="rounded-xl border border-line bg-surface-soft px-3 py-2.5 text-xs">
             <span>
-              <b>Cortesia gratuita</b>
+              <b>Cortesias sempre gratuitas</b>
               <span className="block text-[11px] text-muted mt-0.5">
-                Mantém a regra já usada pelo modelo de reservas para convidados de cortesia.
+                Convidados de cortesia não entram no total, não geram pagamento e continuam
+                contabilizados como pessoas. Não há configuração por edição.
               </span>
             </span>
-          </label>
+          </div>
 
           <div className="rounded-xl border border-line bg-surface-soft p-4">
             <div className="eyebrow">PRÉVIA DE PREÇOS</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-xs">
               <div>
                 <div className="text-muted">Adulto</div>
                 <div className="font-semibold text-base">{formatMoney(adultCents)}</div>
@@ -483,12 +475,6 @@ export function EventEditionFormDialog({
               <div>
                 <div className="text-muted">Criança</div>
                 <div className="font-semibold text-base">{formatMoney(childCents)}</div>
-              </div>
-              <div>
-                <div className="text-muted">Cortesia</div>
-                <div className="font-semibold text-base">
-                  {courtesyFree ? 'Gratuita' : 'Conforme operação'}
-                </div>
               </div>
             </div>
             <div className="text-[11px] text-faint mt-3">

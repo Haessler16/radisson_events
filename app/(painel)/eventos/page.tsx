@@ -33,7 +33,8 @@ import { currentPeriodEvents, editionYear } from '@/lib/domain/event-period';
 import { computeEditionMetrics } from '@/lib/domain/analytics';
 
 export default function EventsPage() {
-  const { data, loading, mutate, notify } = useApp();
+  const { data, loading, mutate, notify, session } = useApp();
+  const canManage = session?.role === 'admin';
   const [tab, setTab] = useState<EventsTab>('editions');
   const [typeFilter, setTypeFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
@@ -235,13 +236,15 @@ export default function EventsPage() {
               : 'Ajuste os filtros para encontrar as edições cadastradas.'
           }
           action={
-            <button
-              type="button"
-              className="btn-primary flex items-center gap-2"
-              onClick={() => (eventTypes.length === 0 ? openNewType() : openNewEdition())}
-            >
-              <Plus size={15} /> {eventTypes.length === 0 ? 'Novo tipo de evento' : 'Nova edição'}
-            </button>
+            canManage ? (
+              <button
+                type="button"
+                className="btn-primary flex items-center gap-2"
+                onClick={() => (eventTypes.length === 0 ? openNewType() : openNewEdition())}
+              >
+                <Plus size={15} /> {eventTypes.length === 0 ? 'Novo tipo de evento' : 'Nova edição'}
+              </button>
+            ) : undefined
           }
         />
       ) : (
@@ -251,6 +254,7 @@ export default function EventsPage() {
             eventTypes={eventTypes}
             reservationCounts={reservationCounts}
             soldByEvent={soldByEvent}
+            canManage={canManage}
             onDetails={(event) => setDetailsId(event.id)}
             onEdit={openEditEdition}
           />
@@ -272,13 +276,15 @@ export default function EventsPage() {
             Um tipo pode ter várias edições. Desativar não apaga edições nem reservas.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn-primary flex items-center gap-2"
-          onClick={openNewType}
-        >
-          <Plus size={15} /> Novo tipo de evento
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            className="btn-primary flex items-center gap-2"
+            onClick={openNewType}
+          >
+            <Plus size={15} /> Novo tipo de evento
+          </button>
+        )}
       </div>
 
       {eventTypes.length === 0 ? (
@@ -287,13 +293,15 @@ export default function EventsPage() {
           title="Nenhum tipo de evento cadastrado"
           description="Comece criando um tipo de evento para organizar suas edições."
           action={
-            <button
-              type="button"
-              className="btn-primary flex items-center gap-2"
-              onClick={openNewType}
-            >
-              <Plus size={15} /> Criar primeiro evento
-            </button>
+            canManage ? (
+              <button
+                type="button"
+                className="btn-primary flex items-center gap-2"
+                onClick={openNewType}
+              >
+                <Plus size={15} /> Criar primeiro evento
+              </button>
+            ) : undefined
           }
         />
       ) : (
@@ -301,6 +309,7 @@ export default function EventsPage() {
           types={eventTypes}
           editionCounts={editionCounts}
           busyId={toggleBusyId}
+          canManage={canManage}
           onEdit={(type) => {
             setEditingType(type);
             setTypeDialogOpen(true);
@@ -322,22 +331,24 @@ export default function EventsPage() {
         }
         subtitle="Gerencie os tipos de eventos e suas edições."
         actions={
-          <>
-            <button
-              type="button"
-              className="btn-quiet flex items-center gap-2"
-              onClick={openNewType}
-            >
-              <Tags size={14} /> Novo tipo
-            </button>
-            <button
-              type="button"
-              className="btn-primary flex items-center gap-2"
-              onClick={() => openNewEdition()}
-            >
-              <Plus size={15} /> Nova edição
-            </button>
-          </>
+          canManage ? (
+            <>
+              <button
+                type="button"
+                className="btn-quiet flex items-center gap-2"
+                onClick={openNewType}
+              >
+                <Tags size={14} /> Novo tipo
+              </button>
+              <button
+                type="button"
+                className="btn-primary flex items-center gap-2"
+                onClick={() => openNewEdition()}
+              >
+                <Plus size={15} /> Nova edição
+              </button>
+            </>
+          ) : undefined
         }
       />
 
@@ -377,7 +388,7 @@ export default function EventsPage() {
         types={typesPanel}
       />
 
-      {typeDialogOpen && (
+      {typeDialogOpen && canManage && (
         <EventTypeFormDialog
           eventType={editingType}
           onClose={() => {
@@ -390,7 +401,7 @@ export default function EventsPage() {
         />
       )}
 
-      {editionDialogOpen && (
+      {editionDialogOpen && canManage && (
         <EventEditionFormDialog
           edition={editingEdition}
           initialTypeId={initialTypeId}
@@ -409,6 +420,7 @@ export default function EventsPage() {
       {details && (
         <EventEditionDetails
           edition={details}
+          canManage={canManage}
           onClose={() => setDetailsId(null)}
           onEdit={openEditEdition}
         />

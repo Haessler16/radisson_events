@@ -10,6 +10,7 @@ import {
 import { computeEditionMetrics, resolveEventType } from '@/lib/domain/analytics';
 import { currentPeriodEvents } from '@/lib/domain/event-period';
 import { formatMoney } from '@/lib/domain/pricing';
+import { LAST_CURRENT_EDITION_MESSAGE } from '@/lib/domain/event-status';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -24,10 +25,12 @@ function displayDate(value: string): string {
 
 export function EventEditionDetails({
   edition,
+  canManage,
   onClose,
   onEdit,
 }: {
   edition: EventRecord;
+  canManage: boolean;
   onClose: () => void;
   onEdit: (edition: EventRecord) => void;
 }) {
@@ -112,9 +115,7 @@ export function EventEditionDetails({
 
     const nextIds = currentIds.filter((id) => id !== edition.id);
     if (nextIds.length === 0) {
-      setError(
-        'O período atual não pode ficar vazio. Inclua outra edição antes de retirar esta.',
-      );
+      setError(LAST_CURRENT_EDITION_MESSAGE);
       return;
     }
     setBusy(true);
@@ -145,14 +146,16 @@ export function EventEditionDetails({
             <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
               Fechar
             </button>
-            <button
-              type="button"
-              className="btn-primary flex items-center gap-2"
-              onClick={() => onEdit(edition)}
-              disabled={busy}
-            >
-              <Pencil size={14} /> Editar edição
-            </button>
+            {canManage && (
+              <button
+                type="button"
+                className="btn-primary flex items-center gap-2"
+                onClick={() => onEdit(edition)}
+                disabled={busy}
+              >
+                <Pencil size={14} /> Editar edição
+              </button>
+            )}
           </>
         }
       >
@@ -181,7 +184,7 @@ export function EventEditionDetails({
 
           <section>
             <div className="eyebrow mb-2">COMERCIAL</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-xl border border-line p-3">
                 <div className="text-muted">Preço adulto</div>
                 <div className="font-semibold text-base mt-1">
@@ -194,12 +197,6 @@ export function EventEditionDetails({
                   {formatMoney(edition.childPriceCents)}
                 </div>
               </div>
-              <div className="rounded-xl border border-line p-3">
-                <div className="text-muted">Cortesia</div>
-                <div className="font-semibold text-base mt-1">
-                  {edition.courtesyFree ? 'Gratuita' : 'Conforme operação'}
-                </div>
-              </div>
             </div>
           </section>
 
@@ -208,33 +205,44 @@ export function EventEditionDetails({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="rounded-xl border border-line p-4">
                 <div className="text-xs font-semibold">Estado da edição</div>
-                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                  <select
-                    className="field !py-2 text-xs min-w-0"
-                    value={status}
-                    onChange={(event) => setStatus(event.target.value as EventStatus)}
-                    disabled={busy}
-                    aria-label="Estado da edição"
-                  >
-                    {EVENT_STATUSES.map((value) => (
-                      <option key={value} value={value}>
-                        {EVENT_STATUS_LABELS[value]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn-quiet !py-2 text-xs whitespace-nowrap"
-                    onClick={saveStatus}
-                    disabled={busy || status === edition.status}
-                  >
-                    {busy ? <Loader2 size={13} className="animate-spin inline" /> : 'Salvar estado'}
-                  </button>
-                </div>
-                {status === 'archived' && (
-                  <p className="mt-2 text-[10px] text-amber-800 leading-relaxed">
-                    Arquivar mantém reservas e histórico somente leitura.
-                  </p>
+                {canManage ? (
+                  <>
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                      <select
+                        className="field !py-2 text-xs min-w-0"
+                        value={status}
+                        onChange={(event) => setStatus(event.target.value as EventStatus)}
+                        disabled={busy}
+                        aria-label="Estado da edição"
+                      >
+                        {EVENT_STATUSES.map((value) => (
+                          <option key={value} value={value}>
+                            {EVENT_STATUS_LABELS[value]}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-quiet !py-2 text-xs whitespace-nowrap"
+                        onClick={saveStatus}
+                        disabled={busy || status === edition.status}
+                      >
+                        {busy ? <Loader2 size={13} className="animate-spin inline" /> : 'Salvar estado'}
+                      </button>
+                    </div>
+                    {status === 'archived' && (
+                      <p className="mt-2 text-[10px] text-amber-800 leading-relaxed">
+                        Arquivar mantém reservas e histórico somente leitura.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="mt-2 flex items-center gap-2">
+                    <EventStatusBadge status={edition.status} />
+                    <span className="text-[11px] text-muted">
+                      Alterações de estado são administrativas.
+                    </span>
+                  </div>
                 )}
               </div>
 
@@ -245,15 +253,21 @@ export function EventEditionDetails({
                     ? 'Esta edição aparece no dashboard, reservas e importação atual.'
                     : 'Esta edição não aparece nas telas operacionais atuais.'}
                 </p>
-                <button
-                  type="button"
-                  className="btn-quiet !py-2 text-xs mt-3 flex items-center gap-1.5"
-                  onClick={() => void toggleCurrentPeriod()}
-                  disabled={busy || (isArchived && !isCurrent)}
-                >
-                  {isArchived && !isCurrent && <Lock size={12} />}
-                  {isCurrent ? 'Retirar do período atual' : 'Incluir no período atual'}
-                </button>
+                {canManage ? (
+                  <button
+                    type="button"
+                    className="btn-quiet !py-2 text-xs mt-3 flex items-center gap-1.5"
+                    onClick={() => void toggleCurrentPeriod()}
+                    disabled={busy || (isArchived && !isCurrent)}
+                  >
+                    {isArchived && !isCurrent && <Lock size={12} />}
+                    {isCurrent ? 'Retirar do período atual' : 'Incluir no período atual'}
+                  </button>
+                ) : (
+                  <div className="mt-3 text-[11px] text-muted flex items-center gap-1.5">
+                    <Lock size={12} /> Somente administradores alteram o período.
+                  </div>
+                )}
               </div>
             </div>
           </section>

@@ -17,6 +17,7 @@ import {
   type SyncPlanRowRef,
 } from '@/lib/import/sync';
 import { AppError } from '@/lib/security/errors';
+import { importBlockedReason } from '@/lib/domain/event-status';
 import { readBytesWithLimit } from '@/lib/security/request';
 import { getStore } from '@/lib/store';
 import { importCommitSchema } from '@/lib/validation';
@@ -114,6 +115,9 @@ export async function POST(request: Request) {
       // em edição arquivada usa o fluxo histórico explícito; `closed` é barrado
       // pelo commitImport.
       const isHistoricalImport = event.status === 'archived';
+      // Falha antes de ler a planilha: planejamento/encerrado não importam.
+      const blockedReason = importBlockedReason(event, isHistoricalImport);
+      if (blockedReason) throw new AppError(blockedReason, 422);
 
       const index = buildExistingImportIndex(
         snapshot.reservations,

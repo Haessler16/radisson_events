@@ -122,7 +122,6 @@ test('reserva histórica preserva total original mesmo com tabela atual diferent
     eventDate: '2026-12-24',
     adultPriceCents: 89650,
     childPriceCents: 44825,
-    courtesyFree: true,
     createdAt: '2026-11-01T00:00:00.000Z',
   };
   const reservation: ReservationRecord = {

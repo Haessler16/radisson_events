@@ -50,7 +50,6 @@ export function toEvent(row: Row): EventRecord {
     eventDate: str(row.event_date),
     adultPriceCents: num(row.adult_price_cents),
     childPriceCents: num(row.child_price_cents),
-    courtesyFree: bool(row.courtesy_free),
     createdAt: str(row.created_at),
     eventTypeId: nullableStr(row.event_type_id),
     editionYear: nullableNum(row.edition_year),

@@ -156,7 +156,6 @@ export const eventEditionCreateSchema = z
     description: nullableText(2000),
     adultPriceCents: z.number().int().min(0).max(100_000_000),
     childPriceCents: z.number().int().min(0).max(100_000_000),
-    courtesyFree: z.boolean().default(true),
     status: eventStatus.default('planning'),
     /** Decisão explícita; nunca automática. */
     includeInCurrentPeriod: z.boolean().default(false),
@@ -172,7 +171,6 @@ export const eventEditionUpdateSchema = z
     description: optionalNullableText(2000),
     adultPriceCents: z.number().int().min(0).max(100_000_000).optional(),
     childPriceCents: z.number().int().min(0).max(100_000_000).optional(),
-    courtesyFree: z.boolean().optional(),
     status: eventStatus.optional(),
   })
   .strict()

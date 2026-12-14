@@ -184,7 +184,11 @@ export default function ImportPage() {
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const events = data?.events ?? [];
-  const currentEvents = currentPeriodEvents(events);
+  // Importação operacional só existe em edição aberta. Planejamento,
+  // encerradas e arquivadas não aceitam importação atual.
+  const currentEvents = currentPeriodEvents(events).filter(
+    (event) => (event.status ?? 'open') === 'open',
+  );
   // Só edições arquivadas aceitam importação histórica (regra do servidor).
   const archivedEvents = historicalEvents(events).filter((event) => event.status === 'archived');
   const importYears = [...new Set(archivedEvents.map(editionYear).filter((year) => year > 0))].sort(
@@ -487,12 +491,12 @@ export default function ImportPage() {
                   <CalendarDays size={16} className="text-gold" /> Importação atual
                 </span>
                 <span className="mt-2 block text-xs leading-relaxed text-muted">
-                  Importar ou atualizar reservas dos eventos do período operacional atual.
+                  Importar ou atualizar reservas das edições abertas do período operacional atual.
                 </span>
                 <span className="mt-3 block text-[10px] text-faint">
                   {currentEvents.length === 0
-                    ? 'Nenhuma edição no período atual'
-                    : `${currentEvents.length} edição(ões) disponível(is)`}
+                    ? 'Nenhuma edição aberta no período atual'
+                    : `${currentEvents.length} edição(ões) aberta(s) disponível(is)`}
                 </span>
               </button>
               <button

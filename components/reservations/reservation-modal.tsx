@@ -120,13 +120,16 @@ export function ReservationModal({
   const { data, actorEmployeeId, mutate, notify } = useApp();
   const editing = Boolean(reservation);
   const events = useMemo(() => data?.events ?? [], [data?.events]);
-  // Só o período atual pode receber reserva. Edições históricas continuam
-  // fora do seletor, inclusive as que repetem o nome (Natal 2025 x 2026).
+  // Só edição aberta aceita reserva. Edições em planejamento, encerradas ou
+  // arquivadas ficam fora do seletor; ao editar uma reserva existente, a edição
+  // dela é mantida para preservar o registro histórico.
   const selectableEvents = useMemo(() => {
-    const list = currentPeriodEvents(events);
-    if (reservation && !list.some((event) => event.id === reservation.eventId)) {
+    const list = currentPeriodEvents(events).filter(
+      (event) => (event.status ?? 'open') === 'open',
+    );
+    if (reservation) {
       const current = events.find((event) => event.id === reservation.eventId);
-      if (current) list.push(current);
+      if (current && !list.some((event) => event.id === current.id)) list.push(current);
     }
     return list;
   }, [events, reservation]);
@@ -394,29 +397,36 @@ export function ReservationModal({
         <form id="reservation-form" onSubmit={save} noValidate className="space-y-6">
           <section>
             <label className="text-xs font-semibold block mb-2">Evento</label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {selectableEvents.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  onClick={() => chooseEvent(item.id)}
-                  className={`rounded-xl p-3 border text-left transition ${
-                    eventId === item.id
-                      ? 'border-gold bg-surface-soft ring-1 ring-gold'
-                      : 'border-line hover:border-gold'
-                  }`}
-                >
-                  <div className="text-sm font-semibold flex items-center gap-1.5">
-                    <CalendarDays size={14} className="text-gold shrink-0" aria-hidden />
-                    {eventLabel(item)}
-                  </div>
-                  <div className="text-[10px] text-muted mt-1">
-                    {formatMoney(item.adultPriceCents)} / adulto ·{' '}
-                    {formatMoney(item.childPriceCents)} / criança
-                  </div>
-                </button>
-              ))}
-            </div>
+            {selectableEvents.length === 0 ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                Nenhuma edição aberta no período operacional atual. Abra uma edição em
+                Planejamento para “Aberto” antes de registrar reservas.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {selectableEvents.map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    onClick={() => chooseEvent(item.id)}
+                    className={`rounded-xl p-3 border text-left transition ${
+                      eventId === item.id
+                        ? 'border-gold bg-surface-soft ring-1 ring-gold'
+                        : 'border-line hover:border-gold'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold flex items-center gap-1.5">
+                      <CalendarDays size={14} className="text-gold shrink-0" aria-hidden />
+                      {eventLabel(item)}
+                    </div>
+                    <div className="text-[10px] text-muted mt-1">
+                      {formatMoney(item.adultPriceCents)} / adulto ·{' '}
+                      {formatMoney(item.childPriceCents)} / criança
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

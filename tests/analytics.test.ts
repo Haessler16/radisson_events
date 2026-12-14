@@ -21,7 +21,6 @@ function makeEvent(overrides: Partial<EventRecord> = {}): EventRecord {
     eventDate: '2026-12-24',
     adultPriceCents: 89650,
     childPriceCents: 44825,
-    courtesyFree: true,
     createdAt: '2026-11-01T00:00:00.000Z',
     eventTypeId: 'tipo-natal',
     editionYear: 2026,

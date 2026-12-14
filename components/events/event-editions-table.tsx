@@ -16,6 +16,7 @@ export function EventEditionsTable({
   eventTypes,
   reservationCounts,
   soldByEvent,
+  canManage,
   onDetails,
   onEdit,
 }: {
@@ -23,6 +24,7 @@ export function EventEditionsTable({
   eventTypes: EventTypeRecord[];
   reservationCounts: Record<string, number>;
   soldByEvent: Record<string, number>;
+  canManage: boolean;
   onDetails: (event: EventRecord) => void;
   onEdit: (event: EventRecord) => void;
 }) {
@@ -69,13 +71,15 @@ export function EventEditionsTable({
                   >
                     <Eye size={12} /> Detalhes
                   </button>
-                  <button
-                    type="button"
-                    className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
-                    onClick={() => onEdit(event)}
-                  >
-                    <Pencil size={12} /> Editar
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      className="btn-quiet !py-1.5 !px-2 text-[11px] flex items-center gap-1"
+                      onClick={() => onEdit(event)}
+                    >
+                      <Pencil size={12} /> Editar
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
