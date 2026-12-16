@@ -2,7 +2,7 @@
  * Schemas HTTP específicos das rotas de Mesas (query e corpo do PATCH).
  * Os payloads de domínio continuam validados pelos schemas de Ficha 03.
  */
-import { z, type ZodTypeAny } from 'zod';
+import { z } from 'zod';
 import { TableError } from '../../application/tables/errors.ts';
 import {
   MAX_TABLE_NUMBER,
@@ -54,7 +54,7 @@ export const updateTableBodySchema = z.union([
 
 export type UpdateTableBody = z.output<typeof updateTableBodySchema>;
 
-export function parseRouteInput<S extends ZodTypeAny>(schema: S, input: unknown): z.output<S> {
+export function parseRouteInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input ?? {});
   if (!result.success) {
     throw new TableError('INVALID_INPUT');

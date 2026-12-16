@@ -6,7 +6,7 @@
  * Headers do cliente nunca autorizam nada: `x-actor-id` é apenas atribuição
  * operacional, validada no banco de dados.
  */
-import { ZodError, type ZodTypeAny, type z } from 'zod';
+import { ZodError, type z } from 'zod';
 import { getRequestIdentity, type RequestIdentity } from './auth.ts';
 import type { Actor } from './domain/types.ts';
 import { AppError, ForbiddenError, ValidationError } from './security/errors.ts';
@@ -88,7 +88,7 @@ export function json(data: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(data), { ...init, headers });
 }
 
-export async function readJson<S extends ZodTypeAny>(
+export async function readJson<S extends z.ZodType>(
   request: Request,
   schema: S,
   options: { maxBytes?: number } = {},

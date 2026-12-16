@@ -2,7 +2,7 @@
  * Validação estrita dos inputs de Mesas. UUIDs, faixas de posição/rotação e
  * coerência tipo/capacidade são verificados antes de chamar o repositório.
  */
-import { z, type ZodTypeAny } from 'zod';
+import { z } from 'zod';
 import {
   MAX_TABLE_NUMBER,
   MAX_TABLE_ROTATION,
@@ -180,7 +180,7 @@ export const checkInReservationInputSchema = z
   })
   .strict();
 
-export function parseInput<S extends ZodTypeAny>(schema: S, input: unknown): z.output<S> {
+export function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input ?? {});
   if (!result.success) {
     throw new TableError('INVALID_INPUT');

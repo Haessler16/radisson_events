@@ -6,7 +6,7 @@
  * reutiliza as regras de ocupação de `lib/domain/tables.ts` e devolve DTOs
  * seguros sem dados privados ou identificadores internos.
  */
-import { z, type ZodTypeAny } from 'zod';
+import { z } from 'zod';
 import { normalizePrincipal, principalHasPermission, type Principal } from '../access/principal.ts';
 import { EventReadError } from '../events/errors.ts';
 import {
@@ -55,7 +55,7 @@ function mapReadError(error: unknown): EventReadError {
   return new EventReadError('UPSTREAM_UNAVAILABLE');
 }
 
-function parseReadInput<S extends ZodTypeAny>(schema: S, input: unknown): z.output<S> {
+function parseReadInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   try {
     return parseInput(schema, input);
   } catch (error) {
