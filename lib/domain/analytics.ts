@@ -309,7 +309,7 @@ export function computeEditionMetrics(input: {
   reservations: MetricsReservation[];
   payments: MetricsPayment[];
   legacyFinancials?: LegacyFinancialRecord[];
-  snapshots?: EventMetricSnapshotRecord[];
+  snapshots?: Pick<EventMetricSnapshotRecord, 'eventId'>[];
   includeWaitlist?: boolean;
 }): EditionMetrics {
   const includeWaitlist = input.includeWaitlist ?? false;

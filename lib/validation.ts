@@ -215,7 +215,7 @@ const sourceRawSchema = z
     headers: z.array(safeString(200)).max(64).default([]),
     row: z.array(safeString(300)).max(64).default([]),
     extra: z
-      .record(safeString(300))
+      .record(z.string(), safeString(300))
       .default({})
       .refine((value) => Object.keys(value).length <= 64, 'Colunas extras demais.'),
     stayRaw: safeString(40).default(''),

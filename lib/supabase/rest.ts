@@ -40,10 +40,10 @@ export class SupabaseRest {
     };
   }
 
-  private async request<T>(
+  private async requestWithMeta<T>(
     path: string,
     init: RequestInit & { prefer?: string; quiet?: boolean } = {},
-  ): Promise<T> {
+  ): Promise<{ data: T; contentRange: string | null }> {
     const { prefer, quiet, ...rest } = init;
     let response: Response;
     try {
@@ -96,20 +96,58 @@ export class SupabaseRest {
         response.status,
       );
     }
-    if (!text) return undefined as T;
+    const contentRange = response.headers.get('content-range');
+    if (!text) return { data: undefined as T, contentRange };
     try {
-      return JSON.parse(text) as T;
+      return { data: JSON.parse(text) as T, contentRange };
     } catch {
       throw new AppError('Resposta inválida do banco de dados.', 502);
     }
   }
 
+  private async request<T>(
+    path: string,
+    init: RequestInit & { prefer?: string; quiet?: boolean } = {},
+  ): Promise<T> {
+    return (await this.requestWithMeta<T>(path, init)).data;
+  }
+
   select<T>(
     table: string,
     query = 'select=*',
-    options: { quiet?: boolean } = {},
+    options: { quiet?: boolean; range?: { from: number; to: number } } = {},
   ): Promise<T[]> {
-    return this.request<T[]>(`/${table}?${query}`, { quiet: options.quiet });
+    const headers = options.range
+      ? {
+          Range: `${options.range.from}-${options.range.to}`,
+          'Range-Unit': 'items',
+        }
+      : undefined;
+    return this.request<T[]>(`/${table}?${query}`, { quiet: options.quiet, headers });
+  }
+
+  /**
+   * Consulta paginada com contagem exata. O `Content-Range` revela o total
+   * mesmo quando `db-max-rows` do PostgREST limita as linhas devolvidas; sem
+   * isso, métricas poderiam ser calculadas sobre um conjunto truncado.
+   */
+  async selectRange<T>(
+    table: string,
+    query: string,
+    options: { range: { from: number; to: number }; quiet?: boolean },
+  ): Promise<{ rows: T[]; total: number | null }> {
+    const result = await this.requestWithMeta<T[]>(`/${table}?${query}`, {
+      quiet: options.quiet,
+      prefer: 'count=exact',
+      headers: {
+        Range: `${options.range.from}-${options.range.to}`,
+        'Range-Unit': 'items',
+      },
+    });
+    return {
+      rows: result.data ?? [],
+      total: parseContentRangeTotal(result.contentRange),
+    };
   }
 
   insert<T>(table: string, rows: unknown | unknown[], prefer = 'return=representation'): Promise<T[]> {
@@ -151,6 +189,16 @@ export class SupabaseRest {
       body: JSON.stringify(args),
     });
   }
+}
+
+export function parseContentRangeTotal(value: string | null): number | null {
+  if (!value) return null;
+  const slash = value.lastIndexOf('/');
+  if (slash < 0) return null;
+  const raw = value.slice(slash + 1).trim();
+  if (raw === '' || raw === '*') return null;
+  const total = Number(raw);
+  return Number.isInteger(total) && total >= 0 ? total : null;
 }
 
 export function eq(value: string): string {

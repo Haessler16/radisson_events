@@ -45,7 +45,14 @@ export async function middleware(request: NextRequest) {
 
   // Camada 1 de CSRF: nenhuma mutação de API sem origem confiável.
   // (As rotas revalidam; o middleware barra cedo, antes de qualquer processamento.)
-  if (isApi && isMutation(request.method) && pathname !== "/api/csp-report") {
+  // `/api/mcp` fica de fora: usa Bearer token (não cookie) e aplica a própria
+  // validação de Host/Origin, permitindo clientes MCP que não enviam Origin.
+  if (
+    isApi &&
+    isMutation(request.method) &&
+    pathname !== "/api/csp-report" &&
+    pathname !== "/api/mcp"
+  ) {
     try {
       assertTrustedOrigin(request);
     } catch {

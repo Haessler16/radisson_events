@@ -2,6 +2,10 @@
   "name": "radisson-eventos",
   "version": "0.2.0",
   "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -19,19 +23,21 @@
     "import:historico": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/import-historico.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
     "framer-motion": "^11.15.0",
+    "jose": "^6.3.1",
     "lucide-react": "^0.468.0",
     "next": "^15.1.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^2.15.0",
     "xlsx": "^0.18.5",
-    "zod": "^3.24.1"
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.20",
