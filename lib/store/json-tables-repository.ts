@@ -233,6 +233,9 @@ export class JsonTablesRepository implements TablesRepository {
     query: ReservationAssignmentQuery,
   ): Promise<TableAssignmentReadModel | null> {
     const data = (await readData()) as TablesData;
+    if (!data.reservations.some((reservation) => reservation.id === query.reservationId)) {
+      throw new TableError('RESERVATION_NOT_FOUND');
+    }
     const assignment = tableAssignments(data).find(
       (item) => item.reservationId === query.reservationId,
     );

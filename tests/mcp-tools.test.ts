@@ -25,6 +25,7 @@ const TABLE_2_ID = '10000000-0000-4000-8000-000000000002';
 const RESERVATION_1_ID = '30000000-0000-4000-8000-000000000001';
 const RESERVATION_2_ID = '30000000-0000-4000-8000-000000000002';
 const RESERVATION_UNASSIGNED_ID = '30000000-0000-4000-8000-000000000003';
+const RESERVATION_MISSING_ID = '30000000-0000-4000-8000-000000000099';
 
 function servicesFor(role: AppRole): EventApplicationServices {
   const repository = new JsonEventReadRepository({
@@ -144,6 +145,14 @@ function fakeTables() {
       return list;
     },
     async getReservationAssignment(query) {
+      const knownReservations = [
+        RESERVATION_1_ID,
+        RESERVATION_2_ID,
+        RESERVATION_UNASSIGNED_ID,
+      ];
+      if (!knownReservations.includes(query.reservationId)) {
+        throw new TableError('RESERVATION_NOT_FOUND');
+      }
       return assignments.find((assignment) => assignment.reservationId === query.reservationId) ?? null;
     },
   };
@@ -533,6 +542,17 @@ test('mcp: Mesas devolve mapa, filtros, resumo e DTOs sem dados privados', async
   });
   assert.equal(nullBody.result?.isError, undefined);
   assert.equal(nullBody.result?.content?.[0]?.text, 'null');
+
+  const missingReservationBody = await rpc(handler, 'tools/call', {
+    name: 'get_reservation_table_assignment',
+    arguments: { reservationId: RESERVATION_MISSING_ID },
+  });
+  assert.equal(missingReservationBody.result?.isError, true);
+  const missingReservation = toolPayload(missingReservationBody) as {
+    error?: { code?: string; message?: string };
+  };
+  assert.equal(missingReservation.error?.code, 'NOT_FOUND');
+  assert.equal(String(missingReservation.error?.message).toLowerCase().includes('stack'), false);
 
   const missingBody = await rpc(handler, 'tools/call', {
     name: 'list_tables',

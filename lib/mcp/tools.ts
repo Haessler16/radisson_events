@@ -193,7 +193,7 @@ export function registerEventTools(
     {
       title: 'Obter mesa da reserva',
       description:
-        'Retorna a mesa e a atribuição atual de uma reserva, incluindo check-in e quantidades de hóspedes. Devolve null quando a reserva não tem mesa. Somente leitura.',
+        'Retorna a mesa e a atribuição atual de uma reserva, incluindo check-in e quantidades de hóspedes. Devolve null quando a reserva existe e não tem mesa; reserva inexistente retorna NOT_FOUND. Somente leitura.',
       inputSchema: getReservationAssignmentInputSchema,
     },
     async (args) => run(() => services.tables.getReservationTableAssignment(args)),

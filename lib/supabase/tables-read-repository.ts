@@ -67,9 +67,22 @@ export class SupabaseTablesReadRepository implements TablesReadRepository {
     return this.repository.listAssignments(query);
   }
 
-  getReservationAssignment(
+  private async assertReservationExists(reservationId: string): Promise<void> {
+    try {
+      const rows = await this.rest.select<Row>(
+        'reservations',
+        `select=id&id=eq.${encode(reservationId)}&limit=1`,
+      );
+      if (rows.length === 0) throw new TableError('RESERVATION_NOT_FOUND');
+    } catch (error) {
+      throw mapTableUpstreamError(error);
+    }
+  }
+
+  async getReservationAssignment(
     query: ReservationAssignmentQuery,
   ): Promise<TableAssignmentReadModel | null> {
+    await this.assertReservationExists(query.reservationId);
     return this.repository.getReservationAssignment(query);
   }
 }

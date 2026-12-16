@@ -30,6 +30,7 @@ import type { EventTableRecord, TableAssignmentRecord } from '../lib/domain/tabl
 const NATAL_2026 = '11111111-1111-4111-8111-111111111111';
 const REVEILLON_2026 = '22222222-2222-4222-8222-222222222222';
 const MISSING_EVENT = '00000000-0000-4000-8000-000000000099';
+const MISSING_RESERVATION = '30000000-0000-4000-8000-000000000099';
 const LEANDRO = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000006';
 const STORE_ACTOR = { employeeId: LEANDRO, label: 'Leandro' };
 
@@ -426,6 +427,10 @@ test('tables read: reserva sem mesa devolve null e reserva atribuída devolve me
       () => readService.getReservationTableAssignment({ reservationId: 'not-a-uuid' }),
       'INVALID_INPUT',
     );
+    await expectReadError(
+      () => readService.getReservationTableAssignment({ reservationId: MISSING_RESERVATION }),
+      'NOT_FOUND',
+    );
   });
 });
 
@@ -615,14 +620,61 @@ test('tables read supabase: colunas mínimas, filtros e mapeamento sem service r
     new RegExp(`event_id=eq\\.${NATAL_2026}`),
   );
 
+  const callsBeforeSingle = client.selectCalls.length;
   const single = await repo.getReservationAssignment({ reservationId: RESERVATION_ID });
   assert.ok(single);
   assert.equal(single.reservationId, RESERVATION_ID);
   assert.equal(single.eventTableId, TABLE_ROW.id);
+  const singleCalls = client.selectCalls.slice(callsBeforeSingle);
+  assert.equal(singleCalls[0]?.table, 'reservations');
+  assert.match(singleCalls[0]?.query ?? '', /^select=id&id=eq\./);
+  assert.match(singleCalls[0]?.query ?? '', /limit=1/);
   const singleQuery = client.lastQuery('table_assignments');
   assert.match(singleQuery, new RegExp(`reservation_id=eq\\.${RESERVATION_ID}`));
   assert.match(singleQuery, /limit=1/);
   assert.equal(client.rpcCalls.length, 0, 'leitura não deve chamar RPC de escrita');
+});
+
+test('tables read supabase: reserva existente sem mesa devolve null', async () => {
+  const client = new FakeTablesRestClient({
+    reservations: [RESERVATION_ROW],
+    table_assignments: [],
+  });
+  const repo = new SupabaseTablesReadRepository(client);
+  assert.equal(await repo.getReservationAssignment({ reservationId: RESERVATION_ID }), null);
+  assert.deepEqual(
+    client.selectCalls.map((call) => call.table),
+    ['reservations', 'table_assignments'],
+  );
+  assert.match(client.selectCalls[0]?.query ?? '', /^select=id&id=eq\./);
+  assert.equal(client.rpcCalls.length, 0);
+});
+
+test('tables read supabase: reserva inexistente vira RESERVATION_NOT_FOUND/NOT_FOUND', async () => {
+  const client = new FakeTablesRestClient({
+    reservations: [],
+    table_assignments: [ASSIGNMENT_ROW],
+  });
+  const repo = new SupabaseTablesReadRepository(client);
+  await assert.rejects(
+    () => repo.getReservationAssignment({ reservationId: MISSING_RESERVATION }),
+    (error: unknown) => isTableError(error) && error.code === 'RESERVATION_NOT_FOUND',
+  );
+  assert.deepEqual(
+    client.selectCalls.map((call) => call.table),
+    ['reservations'],
+  );
+  assert.match(client.selectCalls[0]?.query ?? '', /^select=id&id=eq\./);
+  assert.equal(client.selectCalls[0]?.query.includes('phone'), false);
+  assert.equal(client.selectCalls[0]?.query.includes('notes'), false);
+  const service = new TableReadService(
+    repo,
+    createPrincipal({ userId: 'user-admin', role: 'admin' }),
+  );
+  await expectReadError(
+    () => service.getReservationTableAssignment({ reservationId: MISSING_RESERVATION }),
+    'NOT_FOUND',
+  );
 });
 
 test('tables read supabase: edição inexistente vira EVENT_NOT_FOUND/NOT_FOUND', async () => {
