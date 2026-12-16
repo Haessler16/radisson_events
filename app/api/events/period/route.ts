@@ -12,7 +12,7 @@ export async function PUT(request: Request) {
   return handleRoute(
     request,
     {
-      auth: 'admin',
+      permission: 'events.manage',
       rateLimit: { bucket: 'events:period', limit: 30, windowSeconds: 60 },
     },
     async ({ actor }) => {

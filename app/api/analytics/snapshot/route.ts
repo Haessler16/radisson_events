@@ -14,6 +14,7 @@ export async function POST(request: Request) {
     request,
     {
       auth: 'required',
+      permission: 'analytics.view',
       rateLimit: { bucket: 'analytics:snapshot', limit: 6, windowSeconds: 3600 },
     },
     async ({ actor }) => {

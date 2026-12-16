@@ -18,21 +18,30 @@ import {
   Upload,
   Users,
   X,
+  type LucideIcon,
 } from 'lucide-react';
+import { hasPermission, type Permission } from '@/lib/security/permissions';
 import { useApp } from './app-provider';
 import { useSync } from './sync/sync-provider';
 import { ThemeToggle } from './ui/theme-toggle';
 
-const NAV = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/eventos', label: 'Eventos', icon: Layers },
-  { href: '/reservas', label: 'Reservas', icon: CalendarDays },
-  { href: '/informacoes', label: 'Informações', icon: BookOpen },
-  { href: '/funcionarios', label: 'Funcionários', icon: Users },
-  { href: '/importar', label: 'Importar planilha', icon: Upload },
-  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined },
-  { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync },
-  { href: '/auditoria', label: 'Auditoria', icon: History },
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  permission: Permission;
+};
+
+const NAV: readonly NavItem[] = [
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'dashboard.view' },
+  { href: '/eventos', label: 'Eventos', icon: Layers, permission: 'events.manage' },
+  { href: '/reservas', label: 'Reservas', icon: CalendarDays, permission: 'reservations.view' },
+  { href: '/informacoes', label: 'Informações', icon: BookOpen, permission: 'information.view' },
+  { href: '/funcionarios', label: 'Funcionários', icon: Users, permission: 'employees.view' },
+  { href: '/importar', label: 'Importar planilha', icon: Upload, permission: 'import.use' },
+  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined, permission: 'analytics.view' },
+  { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync, permission: 'sync.use' },
+  { href: '/auditoria', label: 'Auditoria', icon: History, permission: 'audit.view' },
 ];
 
 function pageTitle(pathname: string): string {
@@ -49,6 +58,8 @@ export function Sidebar({ children }: { children: ReactNode }) {
   // Revisão pendente precisa ser visível fora da tela de sincronização.
   const pendingReview = files.filter((file) => file.status === 'review').length;
   const reviewLabel = `${pendingReview} planilha${pendingReview === 1 ? '' : 's'} em revisão`;
+  // A navegação é apenas conforto: cada página/endpoint revalida no servidor.
+  const visibleNav = NAV.filter((item) => hasPermission(session?.role, item.permission));
 
   const nav = (
     <>
@@ -60,7 +71,7 @@ export function Sidebar({ children }: { children: ReactNode }) {
       </div>
       <div className="eyebrow px-3 mb-3">MENU PRINCIPAL</div>
       <nav className="space-y-1" aria-label="Menu principal">
-        {NAV.map((item) => {
+        {visibleNav.map((item) => {
           const active = pathname.startsWith(item.href);
           const Icon = item.icon;
           return (
@@ -198,9 +209,11 @@ export function Sidebar({ children }: { children: ReactNode }) {
               <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
             </button>
             <ThemeToggle />
-            <Link href="/importar" className="btn-quiet hidden sm:flex items-center gap-2">
-              <Upload size={14} /> Importar
-            </Link>
+            {hasPermission(session?.role, 'import.use') && (
+              <Link href="/importar" className="btn-quiet hidden sm:flex items-center gap-2">
+                <Upload size={14} /> Importar
+              </Link>
+            )}
             {session?.required && (
               <button
                 className="btn-quiet !p-2.5"

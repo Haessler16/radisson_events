@@ -12,6 +12,7 @@ import {
   verifyPin,
 } from '@/lib/auth';
 import { pinAuthEnabled } from '@/lib/security/config';
+import { permissionsFor } from '@/lib/security/permissions';
 import { storeKind } from '@/lib/store';
 import { supabaseConfigured } from '@/lib/supabase/env';
 import { createClient as createSupabaseServerClient } from '@/lib/supabase/server';
@@ -41,9 +42,10 @@ export async function GET(request: Request) {
           store: storeKind(),
           demoMode: storeKind() === 'json',
           method: supabaseConfigured() ? 'supabase' : pinAuthEnabled() ? 'pin' : 'open',
-          // Papel lido no servidor. A interface apenas oculta ações; a
-          // autorização real acontece em cada rota e no RLS.
+          // Papel e permissões lidos no servidor. A interface apenas oculta
+          // ações; a autorização real acontece em cada rota e no RLS.
           role: identity?.role ?? null,
+          permissions: identity ? permissionsFor(identity.role) : [],
         },
         { headers },
       );

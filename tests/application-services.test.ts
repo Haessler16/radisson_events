@@ -10,6 +10,8 @@ import {
   canViewSensitiveReservation,
   createEventApplicationServices,
 } from '../lib/application/events/index.ts';
+import { createPrincipal } from '../lib/application/access/principal.ts';
+import type { AppRole } from '../lib/security/permissions.ts';
 import type { EventReadRepository } from '../lib/application/events/ports.ts';
 import type { ReservationDetailAuthorized } from '../lib/application/events/dto.ts';
 import type { ReservationRecord } from '../lib/domain/types.ts';
@@ -18,10 +20,10 @@ const NATAL_2026 = '11111111-1111-4111-8111-111111111111';
 const REVEILLON_2026 = '22222222-2222-4222-8222-222222222222';
 const NATAL_2025 = '66666666-6666-4666-8666-000000000001';
 
-function servicesFor(data: StoreData = createSeedData(), role: 'admin' | 'operator' = 'operator') {
+function servicesFor(data: StoreData = createSeedData(), role: AppRole = 'admin') {
   const snapshot = buildSnapshot(data);
   const repository = new JsonEventReadRepository({ snapshot: async () => snapshot });
-  return createEventApplicationServices(repository, { userId: `user-${role}`, role });
+  return createEventApplicationServices(repository, createPrincipal({ userId: `user-${role}`, role }));
 }
 
 function baseReservation(overrides: Partial<ReservationRecord>): ReservationRecord {
@@ -146,7 +148,7 @@ test('serviço: reserva somente cortesia é gratuita e não gera receita', async
       canceledAt: null,
     }),
   );
-  const services = servicesFor(data, 'operator');
+  const services = servicesFor(data, 'admin');
   const page = await services.reservations.listReservations({ limit: 25 });
   const courtesy = page.items.find((item) => item.id === 'CORTESIA-1');
   assert.ok(courtesy);
@@ -244,7 +246,7 @@ test('serviço: edição histórica incompleta não afirma recebido nem saldo', 
       dataQualityFlags: ['pagamento_vazio'],
     }),
   );
-  const incompleteServices = servicesFor(incomplete, 'operator');
+  const incompleteServices = servicesFor(incomplete, 'admin');
   const partialMetrics = await incompleteServices.metrics.getEditionMetrics({
     eventId: NATAL_2025,
   });
@@ -294,7 +296,7 @@ test('serviço: edição histórica incompleta não afirma recebido nem saldo', 
     createdAt: '2025-12-24T12:00:00.000Z',
     updatedAt: '2025-12-24T12:00:00.000Z',
   });
-  const completeServices = servicesFor(complete, 'operator');
+  const completeServices = servicesFor(complete, 'admin');
   const completeMetrics = await completeServices.metrics.getEditionMetrics({
     eventId: NATAL_2025,
   });
@@ -355,17 +357,19 @@ test('serviço: entradas inválidas falham fechado com erro tipado', async () =>
   );
 });
 
-test('serviço: autorização rejeita principal inválido e restringe PII a admin', () => {
+test('serviço: autorização rejeita principal inválido e restringe PII a owner/admin', () => {
   assert.throws(
-    () => assertCanRead({ userId: '   ', role: 'operator' }),
+    () => assertCanRead({ userId: '   ', role: 'operator', permissions: [] }),
     (error: unknown) => error instanceof EventReadError && error.code === 'FORBIDDEN',
   );
   assert.throws(
     () => assertCanRead({ userId: 'u1', role: 'superuser' } as never),
     (error: unknown) => error instanceof EventReadError && error.code === 'FORBIDDEN',
   );
-  assert.equal(canViewSensitiveReservation({ userId: 'u1', role: 'operator' }), false);
-  assert.equal(canViewSensitiveReservation({ userId: 'u1', role: 'admin' }), true);
+  assert.equal(canViewSensitiveReservation(createPrincipal({ userId: 'u1', role: 'operator' })), false);
+  assert.equal(canViewSensitiveReservation(createPrincipal({ userId: 'u1', role: 'eventos' })), false);
+  assert.equal(canViewSensitiveReservation(createPrincipal({ userId: 'u1', role: 'admin' })), true);
+  assert.equal(canViewSensitiveReservation(createPrincipal({ userId: 'u1', role: 'owner' })), true);
 });
 
 test('serviço: métricas impõem o limite máximo e propagam RESULT_TOO_LARGE', async () => {
@@ -393,10 +397,10 @@ test('serviço: métricas impõem o limite máximo e propagam RESULT_TOO_LARGE',
       return null;
     },
   };
-  const services = createEventApplicationServices(repository, {
-    userId: 'user-1',
-    role: 'operator',
-  });
+  const services = createEventApplicationServices(
+    repository,
+    createPrincipal({ userId: 'user-1', role: 'admin' }),
+  );
 
   await assertErrorCode(
     () => services.metrics.getEditionMetrics({ eventId: NATAL_2026 }),

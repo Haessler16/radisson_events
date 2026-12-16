@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { APP_ROLES, type AppRole } from './security/permissions.ts';
 
 /**
  * Todos os schemas são `strict()`: campos desconhecidos são rejeitados (nada de
@@ -283,6 +284,21 @@ export const pinSchema = z
   })
   .strict();
 
+/**
+ * Papéis centralizados (Ficha 02). Não há rota HTTP de administração de
+ * usuários nesta ficha; o schema valida payloads de RPC/back-office e é
+ * reutilizado por testes e futuras integrações.
+ */
+export const appRoleSchema = z.enum(APP_ROLES as unknown as [AppRole, ...AppRole[]]);
+
+export const adminSetUserRoleSchema = z
+  .object({
+    userId: z.string().uuid(),
+    role: appRoleSchema,
+    requestId: safeString(120).nullable().optional().default(null),
+  })
+  .strict();
+
 export type CreateReservationPayload = z.infer<typeof createReservationSchema>;
 export type UpdateReservationPayload = z.infer<typeof updateReservationSchema>;
 export type ReservationStatePayload = z.infer<typeof reservationStateSchema>;
@@ -292,3 +308,5 @@ export type EventTypeCreatePayload = z.infer<typeof eventTypeCreateSchema>;
 export type EventTypeUpdatePayload = z.infer<typeof eventTypeUpdateSchema>;
 export type EventEditionCreatePayload = z.infer<typeof eventEditionCreateSchema>;
 export type EventEditionUpdatePayload = z.infer<typeof eventEditionUpdateSchema>;
+export type AppRolePayload = z.infer<typeof appRoleSchema>;
+export type AdminSetUserRolePayload = z.infer<typeof adminSetUserRoleSchema>;

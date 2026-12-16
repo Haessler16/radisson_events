@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createEventMcpServer } from '../lib/mcp/server.ts';
 import { createEventApplicationServices } from '../lib/application/events/index.ts';
+import { createPrincipal } from '../lib/application/access/principal.ts';
+import type { AppRole } from '../lib/security/permissions.ts';
 import { JsonEventReadRepository } from '../lib/store/json-read-repository.ts';
 import { buildSnapshot, createSeedData } from '../lib/store/seed.ts';
 import { FORBIDDEN_RESERVATION_LIST_KEYS } from '../lib/application/events/redaction.ts';
@@ -11,11 +13,11 @@ import type { EventApplicationServices } from '../lib/application/events/index.t
 const NATAL_2026 = '11111111-1111-4111-8111-111111111111';
 const MISSING_EVENT = '00000000-0000-4000-8000-000000000000';
 
-function servicesFor(role: 'admin' | 'operator'): EventApplicationServices {
+function servicesFor(role: AppRole): EventApplicationServices {
   const repository = new JsonEventReadRepository({
     snapshot: async () => buildSnapshot(createSeedData()),
   });
-  return createEventApplicationServices(repository, { userId: `user-${role}`, role });
+  return createEventApplicationServices(repository, createPrincipal({ userId: `user-${role}`, role }));
 }
 
 function handlerFor(services: EventApplicationServices) {
@@ -172,7 +174,7 @@ test('mcp: entradas inválidas e recursos ausentes viram erro seguro', async () 
 });
 
 test('mcp: métricas e comparação respeitam as regras do domínio', async () => {
-  const handler = handlerFor(servicesFor('operator'));
+  const handler = handlerFor(servicesFor('admin'));
 
   const metricsBody = await rpc(handler, 'tools/call', {
     name: 'get_edition_metrics',
@@ -220,6 +222,39 @@ test('mcp: requisições concorrentes de operador e admin não misturam dados', 
   assert.equal('phone' in safe, false);
   assert.equal(authorized.phone, '(43) 8416-6734');
   assert.notDeepEqual(safe, authorized);
+});
+
+test('mcp: analytics é negado a eventos e operator e liberado para owner/admin', async () => {
+  for (const role of ['eventos', 'operator'] as const) {
+    const handler = handlerFor(servicesFor(role));
+    const metrics = await rpc(handler, 'tools/call', {
+      name: 'get_edition_metrics',
+      arguments: { eventId: NATAL_2026 },
+    });
+    assert.equal(metrics.result?.isError, true, `${role} não deve consultar métricas`);
+    const payload = toolPayload(metrics) as { error?: { code?: string } };
+    assert.equal(payload.error?.code, 'FORBIDDEN');
+
+    const comparison = await rpc(handler, 'tools/call', {
+      name: 'compare_editions',
+      arguments: {
+        referenceEventId: NATAL_2026,
+        comparisonEventId: '66666666-6666-4666-8666-000000000001',
+      },
+    });
+    assert.equal(comparison.result?.isError, true, `${role} não deve comparar edições`);
+  }
+
+  for (const role of ['owner', 'admin'] as const) {
+    const handler = handlerFor(servicesFor(role));
+    const metrics = await rpc(handler, 'tools/call', {
+      name: 'get_edition_metrics',
+      arguments: { eventId: NATAL_2026 },
+    });
+    assert.equal(metrics.result?.isError, undefined, `${role} deve consultar métricas`);
+    const payload = toolPayload(metrics);
+    assert.equal(payload.reservations, 3);
+  }
 });
 
 test('mcp: fábrica sem AuthInfo falha fechado', () => {

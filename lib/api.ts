@@ -21,6 +21,7 @@ import {
 } from './security/request.ts';
 import type { RateLimitRule } from './security/rate-limit.ts';
 import { enforceRateLimit, rateLimitIdentifier } from './security/rate-limit.ts';
+import { hasPermission, type Permission } from './security/permissions.ts';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -31,8 +32,10 @@ export type RouteContext = {
 };
 
 export type RouteOptions = {
-  /** `admin` exige sessão válida E papel administrativo (401 vs 403). */
-  auth?: 'required' | 'optional' | 'admin';
+  /** `required` exige sessão válida; `optional` permite anônimo. */
+  auth?: 'required' | 'optional';
+  /** Permissão central exigida além da sessão (403 quando ausente). */
+  permission?: Permission;
   rateLimit?: RateLimitRule & { scope?: 'ip' | 'user' };
   /** Somente para rotas que estabelecem a sessão (antes de existir CSRF). */
   skipCsrf?: boolean;
@@ -48,19 +51,22 @@ export type AuthorizationFailure = { status: 401 | 403; message: string };
 /**
  * Separa autenticação (401) de autorização (403). É pura para poder ser
  * testada sem rede; `handleRoute` usa exatamente esta regra.
+ *
+ * A mensagem de 403 é genérica de propósito: não revela o papel do usuário
+ * nem quais permissões existem.
  */
 export function authorizationFailure(
   identity: RequestIdentity | null,
-  auth: RouteOptions['auth'] = 'required',
+  options: Pick<RouteOptions, 'auth' | 'permission'> = {},
 ): AuthorizationFailure | null {
-  if ((auth ?? 'required') === 'optional') return null;
+  if ((options.auth ?? 'required') === 'optional') return null;
   if (!identity) {
     return { status: 401, message: 'Sessão expirada ou não autenticada.' };
   }
-  if (auth === 'admin' && identity.role !== 'admin') {
+  if (options.permission && !hasPermission(identity.role, options.permission)) {
     return {
       status: 403,
-      message: 'Apenas administradores podem executar esta operação.',
+      message: 'Você não tem permissão para executar esta operação.',
     };
   }
   return null;
@@ -117,7 +123,7 @@ export function resolveActor(request: Request, identity: RequestIdentity | null)
 
 async function authorize(request: Request, options: RouteOptions, requestId: string) {
   const identity = await getRequestIdentity(request);
-  const failure = authorizationFailure(identity, options.auth);
+  const failure = authorizationFailure(identity, options);
 
   // 401 antes de CSRF: sem sessão não há token vinculado para validar.
   if (failure?.status === 401) {

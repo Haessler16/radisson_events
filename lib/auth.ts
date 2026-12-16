@@ -19,6 +19,7 @@ import {
 } from './security/config.ts';
 import { readCookieValue, serializeCookie } from './security/cookies.ts';
 import { securityLog } from './security/logging.ts';
+import type { AppRole } from './security/permissions.ts';
 import { supabaseConfigured } from './supabase/env.ts';
 import { getRequestSession } from './supabase/request.ts';
 
@@ -35,7 +36,7 @@ export type RequestIdentity = {
    * PIN/demonstração existem apenas fora de produção e são tratados como admin
    * para preservar o uso local; em produção o PIN é desabilitado.
    */
-  role: 'admin' | 'operator';
+  role: AppRole;
 };
 
 function bytesToHex(bytes: ArrayBuffer): string {

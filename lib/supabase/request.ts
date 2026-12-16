@@ -1,7 +1,8 @@
 import { createServerClient, parseCookieHeader } from "@supabase/ssr";
+import { isAppRole, type AppRole } from '../security/permissions.ts';
 import { getSupabaseEnv, supabaseConfigured } from "./env.ts";
 
-export type RequestRole = 'admin' | 'operator';
+export type RequestRole = AppRole;
 
 export type RequestSession = {
   accessToken: string;
@@ -35,7 +36,8 @@ async function fetchRequestRole(
     );
     if (!response.ok) return 'operator';
     const rows = (await response.json()) as Array<{ role?: unknown }>;
-    return rows[0]?.role === 'admin' ? 'admin' : 'operator';
+    const role = rows[0]?.role;
+    return isAppRole(role) ? role : 'operator';
   } catch {
     return 'operator';
   }

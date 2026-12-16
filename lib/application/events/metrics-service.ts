@@ -3,7 +3,7 @@ import {
   metricDifference,
   type EditionMetrics,
 } from '../../domain/analytics.ts';
-import { assertCanRead, type Principal } from './authorization.ts';
+import { assertCanViewAnalytics, assertValidPrincipal, type Principal } from './authorization.ts';
 import type { EditionComparison, EditionFinancialMetrics } from './dto.ts';
 import { EventReadError } from './errors.ts';
 import type { EditionMetricsData, EventReadRepository } from './ports.ts';
@@ -54,11 +54,13 @@ export class MetricsService {
 
   constructor(repository: EventReadRepository, principal: Principal) {
     this.repository = repository;
-    this.principal = assertCanRead(principal);
+    // A identidade é validada aqui; a permissão de Analytics é exigida em cada
+    // operação para que os demais serviços sigam disponíveis a todos os papéis.
+    this.principal = assertValidPrincipal(principal);
   }
 
   async getEditionMetrics(input: unknown): Promise<EditionFinancialMetrics> {
-    assertCanRead(this.principal);
+    assertCanViewAnalytics(this.principal);
     const parsed = parseInput(getEditionMetricsInputSchema, input);
     const includeWaitlist = parsed.includeWaitlist ?? false;
     const data = await this.repository.getEditionMetricsData({
@@ -71,7 +73,7 @@ export class MetricsService {
   }
 
   async compareEditions(input: unknown): Promise<EditionComparison> {
-    assertCanRead(this.principal);
+    assertCanViewAnalytics(this.principal);
     const parsed = parseInput(compareEditionsInputSchema, input);
     const includeWaitlist = parsed.includeWaitlist ?? false;
 

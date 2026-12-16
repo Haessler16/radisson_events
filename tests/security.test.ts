@@ -580,7 +580,7 @@ test('importação idempotente no store local', async () => {
   }
 });
 
-test('autorização separa 401 (sem sessão) de 403 (sem papel admin)', () => {
+test('autorização separa 401 (sem sessão) de 403 (sem permissão)', () => {
   const operator = {
     method: 'supabase' as const,
     userId: 'user-1',
@@ -588,17 +588,67 @@ test('autorização separa 401 (sem sessão) de 403 (sem papel admin)', () => {
     role: 'operator' as const,
   };
   const admin = { ...operator, role: 'admin' as const };
+  const owner = { ...operator, role: 'owner' as const };
+  const eventos = { ...operator, role: 'eventos' as const };
 
-  assert.equal(authorizationFailure(null, 'required')?.status, 401);
-  assert.equal(authorizationFailure(null, 'admin')?.status, 401);
-  assert.equal(authorizationFailure(operator, 'required'), null);
-  assert.equal(authorizationFailure(operator, 'optional'), null);
-  assert.equal(authorizationFailure(operator, 'admin')?.status, 403);
-  assert.equal(authorizationFailure(admin, 'admin'), null);
+  assert.equal(authorizationFailure(null, { auth: 'required' })?.status, 401);
+  assert.equal(authorizationFailure(null, { permission: 'events.manage' })?.status, 401);
+  assert.equal(authorizationFailure(operator, { auth: 'required' }), null);
+  assert.equal(authorizationFailure(operator, { auth: 'optional' }), null);
+  assert.equal(authorizationFailure(operator, { permission: 'events.manage' })?.status, 403);
+  assert.equal(authorizationFailure(eventos, { permission: 'analytics.view' })?.status, 403);
+  assert.equal(authorizationFailure(operator, { permission: 'analytics.view' })?.status, 403);
+  assert.equal(authorizationFailure(admin, { permission: 'events.manage' }), null);
+  assert.equal(authorizationFailure(owner, { permission: 'events.manage' }), null);
+  assert.equal(authorizationFailure(owner, { permission: 'users.manage_owner' }), null);
+  assert.equal(authorizationFailure(admin, { permission: 'users.manage_owner' })?.status, 403);
   assert.equal(
-    authorizationFailure(operator, 'admin')?.message,
-    'Apenas administradores podem executar esta operação.',
+    authorizationFailure(operator, { permission: 'events.manage' })?.message,
+    'Você não tem permissão para executar esta operação.',
   );
+});
+
+test('migration 0013 define papéis, helpers, bootstrap, RPC e auditoria', async () => {
+  const sql = await fs.readFile(
+    path.resolve('supabase/migrations/0013_roles_and_permissions.sql'),
+    'utf8',
+  );
+
+  // Papéis e compatibilidade: operator continua permitido.
+  assert.match(sql, /check \(role in \('owner', 'admin', 'eventos', 'operator'\)\)/i);
+
+  // is_admin inclui owner/admin; is_owner é exclusivo.
+  assert.match(sql, /function public\.is_admin\(\)[\s\S]*?r\.role in \('owner', 'admin'\)/i);
+  assert.match(sql, /function public\.is_owner\(\)[\s\S]*?r\.role = 'owner'/i);
+  assert.match(sql, /function public\.can_manage_tables\(\)[\s\S]*?r\.role in \('owner', 'admin', 'eventos'\)/i);
+  assert.match(sql, /function public\.can_view_analytics\(\)[\s\S]*?r\.role in \('owner', 'admin'\)/i);
+
+  // Bootstrap restrito a service_role e com trava de concorrência.
+  assert.match(sql, /function public\.bootstrap_owner\(p_email text\)/i);
+  assert.match(sql, /revoke all on function public\.bootstrap_owner\(text\) from public/i);
+  assert.match(sql, /revoke all on function public\.bootstrap_owner\(text\) from authenticated/i);
+  assert.match(sql, /grant execute on function public\.bootstrap_owner\(text\) to service_role/i);
+  assert.match(sql, /pg_advisory_xact_lock\(hashtext\('user_roles_admin'\)\)/i);
+
+  // RPC de papel: autorização interna e regras de owner.
+  assert.match(sql, /function public\.admin_set_user_role\(/i);
+  assert.match(sql, /if not public\.is_admin\(\) then/i);
+  assert.match(sql, /if p_role = 'owner' then[\s\S]*?Apenas o owner pode conceder/i);
+  assert.match(sql, /if v_current_role = 'owner' then[\s\S]*?Apenas o owner pode alterar/i);
+  assert.match(sql, /O sistema deve manter ao menos um owner/i);
+
+  // Auditoria automática por trigger.
+  assert.match(sql, /create trigger user_roles_audit[\s\S]*?after insert or update or delete on public\.user_roles/i);
+  assert.match(sql, /v_action := 'papel_atribuido'/i);
+  assert.match(sql, /v_action := 'papel_alterado'/i);
+  assert.match(sql, /v_action := 'papel_removido'/i);
+  assert.match(sql, /Serviço \(service_role\)/);
+
+  // Employees: quatro papéis (authenticated) leem e escrevem.
+  assert.match(sql, /create policy employees_select_authenticated[\s\S]*?using \(true\)/i);
+  assert.match(sql, /create policy employees_insert_authenticated[\s\S]*?with check \(true\)/i);
+  assert.match(sql, /create policy employees_update_authenticated[\s\S]*?using \(true\)[\s\S]*?with check \(true\)/i);
+  assert.match(sql, /create policy employees_delete_authenticated[\s\S]*?using \(true\)/i);
 });
 
 test('migration 0012 mantém RLS de tipos e transação de estado serializada', async () => {

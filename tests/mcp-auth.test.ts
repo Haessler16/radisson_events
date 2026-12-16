@@ -95,6 +95,28 @@ test('auth: papel admin vem do resolvedor, nunca de claim do token', async () =>
   assert.equal(result.authInfo.extra?.role, 'admin');
 });
 
+test('auth: resolvedor aceita os quatro papéis e principal deriva permissões', async () => {
+  const keys = await makeKeys();
+  for (const role of ['owner', 'admin', 'eventos', 'operator'] as const) {
+    const token = await signToken(keys.privateKey, { sub: `${role}-user` });
+    const config = configWith(keys, async () => role);
+    const result = await authenticateMcpRequest(bearerRequest(token), config);
+    assert.equal(result.ok, true);
+    if (!result.ok) continue;
+    assert.equal(result.authInfo.extra?.role, role);
+    assert.deepEqual(result.authInfo.scopes, [role]);
+
+    const principal = principalFromAuthInfo(result.authInfo);
+    assert.equal(principal.role, role);
+    assert.ok(principal.permissions.length > 0);
+  }
+
+  const forged = principalFromAuthInfo({
+    extra: { userId: 'u1', role: 'operator' },
+  } as never);
+  assert.equal(forged.role, 'operator');
+});
+
 test('auth: ausência, formato inválido, issuer/audience errados e expiração falham fechado', async () => {
   const keys = await makeKeys();
   const config = configWith(keys);
@@ -161,10 +183,11 @@ test('auth: falha ao resolver papel rebaixa para operator, nunca eleva', async (
 });
 
 test('auth: Principal e token exigem AuthInfo validado', () => {
-  assert.deepEqual(principalFromAuthInfo({ extra: { userId: 'u1', role: 'operator' } } as never), {
-    userId: 'u1',
-    role: 'operator',
-  });
+  const operator = principalFromAuthInfo({ extra: { userId: 'u1', role: 'operator' } } as never);
+  assert.equal(operator.userId, 'u1');
+  assert.equal(operator.role, 'operator');
+  assert.ok(operator.permissions.includes('reservations.view'));
+  assert.equal(operator.permissions.includes('analytics.view'), false);
 
   for (const invalid of [
     undefined,

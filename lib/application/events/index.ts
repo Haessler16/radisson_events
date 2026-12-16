@@ -12,7 +12,9 @@ export type { CursorPage, CursorPosition, CursorScope } from './cursor.ts';
 export type { Principal, PrincipalRole } from './authorization.ts';
 export {
   assertCanRead,
+  assertCanViewAnalytics,
   assertValidPrincipal,
+  canViewAnalytics,
   canViewSensitiveReservation,
 } from './authorization.ts';
 export type * from './dto.ts';

@@ -12,8 +12,10 @@
  */
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { AuthInfo } from '@modelcontextprotocol/server';
-import type { Principal, PrincipalRole } from '../application/events/authorization.ts';
+import { normalizePrincipal, type Principal } from '../application/access/principal.ts';
+import type { PrincipalRole } from '../application/events/authorization.ts';
 import { EventReadError } from '../application/events/errors.ts';
+import { isAppRole } from '../security/permissions.ts';
 import {
   getSupabasePublishableKey,
   getSupabaseUrl,
@@ -63,7 +65,8 @@ async function resolveRoleFromUserRoles(
     );
     if (!response.ok) return 'operator';
     const rows = (await response.json()) as Array<{ role?: unknown }>;
-    return rows[0]?.role === 'admin' ? 'admin' : 'operator';
+    const role = rows[0]?.role;
+    return isAppRole(role) ? role : 'operator';
   } catch {
     return 'operator';
   }
@@ -135,16 +138,14 @@ export async function authenticateMcpRequest(
 
 /** Converte o `AuthInfo` validado em `Principal` da camada de aplicação. */
 export function principalFromAuthInfo(authInfo?: AuthInfo): Principal {
-  const userId = authInfo?.extra?.userId;
-  const role = authInfo?.extra?.role;
-  if (
-    typeof userId !== 'string' ||
-    userId.trim().length === 0 ||
-    (role !== 'admin' && role !== 'operator')
-  ) {
+  const principal = normalizePrincipal({
+    userId: authInfo?.extra?.userId,
+    role: authInfo?.extra?.role,
+  });
+  if (!principal) {
     throw new EventReadError('AUTH_EXPIRED');
   }
-  return { userId, role };
+  return principal;
 }
 
 /** Token já validado que o repositório usa para consultar como o usuário. */

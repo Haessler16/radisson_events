@@ -5,6 +5,7 @@ import { parseContentRangeTotal } from '../lib/supabase/rest.ts';
 import { AppError } from '../lib/security/errors.ts';
 import { EventReadError } from '../lib/application/events/errors.ts';
 import { createEventApplicationServices } from '../lib/application/events/index.ts';
+import { createPrincipal } from '../lib/application/access/principal.ts';
 import { JsonEventReadRepository } from '../lib/store/json-read-repository.ts';
 import { buildSnapshot, createSeedData } from '../lib/store/seed.ts';
 
@@ -395,7 +396,7 @@ test('paridade: DTO do Supabase para N-001 é igual ao do repositório JSON', as
     new JsonEventReadRepository({
       snapshot: async () => buildSnapshot(createSeedData()),
     }),
-    { userId: 'u1', role: 'operator' },
+    createPrincipal({ userId: 'u1', role: 'operator' }),
   );
   const jsonPage = await jsonServices.reservations.listReservations({
     limit: 25,
@@ -406,7 +407,7 @@ test('paridade: DTO do Supabase para N-001 é igual ao do repositório JSON', as
 
   const supaServices = createEventApplicationServices(
     new SupabaseEventReadRepository(clientWithListData()),
-    { userId: 'u1', role: 'operator' },
+    createPrincipal({ userId: 'u1', role: 'operator' }),
   );
   const supaPage = await supaServices.reservations.listReservations({
     limit: 25,

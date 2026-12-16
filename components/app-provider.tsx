@@ -13,6 +13,7 @@ import {
 import { usePathname } from 'next/navigation';
 import { Loader2, RotateCcw } from 'lucide-react';
 import type { Actor, DataSnapshot } from '@/lib/domain/types';
+import type { AppRole, Permission } from '@/lib/security/permissions';
 import { ApiError, apiFetch } from '@/lib/client-api';
 import { PinGate } from './pin-gate';
 import { Toasts, type ToastItem } from './toasts';
@@ -25,7 +26,9 @@ type SessionInfo = {
   demoMode: boolean;
   method: 'supabase' | 'pin' | 'open';
   /** Papel calculado no servidor. A interface só oculta ações; a autorização é no servidor. */
-  role: 'admin' | 'operator' | null;
+  role: AppRole | null;
+  /** Permissões derivadas do papel; usadas apenas para renderizar a interface. */
+  permissions: Permission[];
 };
 
 type AppContextValue = {

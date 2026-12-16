@@ -3,36 +3,46 @@
  *
  * O Principal vem exclusivamente de autenticação validada (JWT Supabase +
  * `public.user_roles`). Headers, argumentos de ferramenta ou cursores nunca
- * criam identidade.
+ * criam identidade. Permissões são derivadas da matriz central
+ * (`lib/security/permissions.ts`) e recalculadas em `assertValidPrincipal`.
  */
+import { normalizePrincipal, principalHasPermission, type Principal } from '../access/principal.ts';
+import type { AppRole } from '../../security/permissions.ts';
 import { EventReadError } from './errors.ts';
 
-export type PrincipalRole = 'admin' | 'operator';
-
-export type Principal = {
-  userId: string;
-  role: PrincipalRole;
-};
+export type { Principal } from '../access/principal.ts';
+export type PrincipalRole = AppRole;
 
 export function assertValidPrincipal(principal: Principal): Principal {
-  if (
-    !principal ||
-    typeof principal.userId !== 'string' ||
-    principal.userId.trim().length === 0 ||
-    (principal.role !== 'admin' && principal.role !== 'operator')
-  ) {
+  const normalized = normalizePrincipal(principal);
+  if (!normalized) {
     throw new EventReadError('FORBIDDEN', 'Identidade inválida.');
   }
-  return { userId: principal.userId, role: principal.role };
+  return normalized;
 }
 
-/** Nesta ficha toda operação é de leitura; ambos os papéis podem ler. */
+/** Leitura operacional está disponível aos quatro papéis autenticados. */
 export function assertCanRead(principal: Principal): Principal {
+  return assertValidPrincipal(principal);
+}
+
+/** Analytics é restrito a owner/admin (permissão `analytics.view`). */
+export function assertCanViewAnalytics(principal: Principal): Principal {
   const valid = assertValidPrincipal(principal);
+  if (!principalHasPermission(valid, 'analytics.view')) {
+    throw new EventReadError('FORBIDDEN', 'Operação não autorizada.');
+  }
   return valid;
 }
 
-/** Apenas admin recebe PII/provenance no detalhe da reserva. */
+export function canViewAnalytics(principal: Principal): boolean {
+  return principalHasPermission(assertValidPrincipal(principal), 'analytics.view');
+}
+
+/** Apenas owner/admin recebem PII/provenance no detalhe da reserva. */
 export function canViewSensitiveReservation(principal: Principal): boolean {
-  return assertValidPrincipal(principal).role === 'admin';
+  return principalHasPermission(
+    assertValidPrincipal(principal),
+    'reservations.view_sensitive',
+  );
 }
