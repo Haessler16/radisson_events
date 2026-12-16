@@ -13,6 +13,7 @@ import type {
   ReservationView,
 } from '../domain/types.ts';
 import { buildReservationView, sortReservationsNewestFirst } from '../domain/pricing.ts';
+import type { EventTableRecord, TableAssignmentRecord } from '../domain/tables.ts';
 
 export const STORE_SCHEMA_VERSION = 2;
 
@@ -29,6 +30,9 @@ export type StoreData = {
   infoBlocks: InfoBlockRecord[];
   auditLogs: AuditLogRecord[];
   importBatches: ImportBatchRecord[];
+  /** Módulo dedicado de Mesas (não entra em GET /api/state). */
+  eventTables?: EventTableRecord[];
+  tableAssignments?: TableAssignmentRecord[];
 };
 
 const EVENT_TYPES: EventTypeRecord[] = [
@@ -400,6 +404,8 @@ export function createSeedData(): StoreData {
         createdAt: '2026-11-01T12:00:00.000Z',
       },
     ],
+    eventTables: [],
+    tableAssignments: [],
     importBatches: [
       {
         id: 'batch-seed',

@@ -62,7 +62,7 @@ function dataFilePath(): string {
 
 let writeQueue: Promise<unknown> = Promise.resolve();
 
-function withLock<T>(operation: () => Promise<T>): Promise<T> {
+export function withLock<T>(operation: () => Promise<T>): Promise<T> {
   const result = writeQueue.then(operation, operation);
   writeQueue = result.then(
     () => undefined,
@@ -71,7 +71,7 @@ function withLock<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-async function writeData(data: StoreData): Promise<void> {
+export async function writeData(data: StoreData): Promise<void> {
   const file = dataFilePath();
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
@@ -79,7 +79,7 @@ async function writeData(data: StoreData): Promise<void> {
   await fs.rename(temporary, file);
 }
 
-async function readData(): Promise<StoreData> {
+export async function readData(): Promise<StoreData> {
   const file = dataFilePath();
   try {
     const raw = await fs.readFile(file, 'utf8');
@@ -104,6 +104,8 @@ async function readData(): Promise<StoreData> {
     if (!Array.isArray(parsed.eventTypes)) parsed.eventTypes = [];
     if (!Array.isArray(parsed.legacyFinancials)) parsed.legacyFinancials = [];
     if (!Array.isArray(parsed.metricSnapshots)) parsed.metricSnapshots = [];
+    if (!Array.isArray(parsed.eventTables)) parsed.eventTables = [];
+    if (!Array.isArray(parsed.tableAssignments)) parsed.tableAssignments = [];
     return parsed;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

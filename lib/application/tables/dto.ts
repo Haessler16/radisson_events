@@ -1,0 +1,91 @@
+/**
+ * DTOs explícitos de Mesas. Não expõem linhas completas de banco nem dados
+ * sensíveis da reserva (telefone, notas, valores financeiros).
+ */
+import type { TableOccupancy, TableOccupancyStatus, TableType } from '../../domain/tables.ts';
+
+export type TableOccupancyDTO = TableOccupancy & {
+  status: TableOccupancyStatus;
+};
+
+export type TableReservationDTO = {
+  id: string;
+  eventId: string;
+  guestName: string;
+  bookingCode: string;
+  adults: number;
+  children: number;
+  courtesy: number;
+  totalGuests: number;
+  waitlist: boolean;
+  canceledAt: string | null;
+  assignable: boolean;
+};
+
+export type TableDTO = {
+  id: string;
+  eventId: string;
+  tableNumber: number;
+  tableType: TableType;
+  capacity: number;
+  positionX: number;
+  positionY: number;
+  rotation: number;
+  active: boolean;
+  occupancy: TableOccupancyDTO;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TableAssignmentDTO = {
+  id: string;
+  eventId: string;
+  tableId: string;
+  reservationId: string;
+  assignedAt: string;
+  assignedByEmployeeId: string | null;
+  assignedByUserId: string | null;
+  checkedInAt: string | null;
+  checkedInByEmployeeId: string | null;
+  checkedInByUserId: string | null;
+  reservation: TableReservationDTO;
+};
+
+export type TableMapTableDTO = TableDTO & {
+  assignments: TableAssignmentDTO[];
+};
+
+export type TableMapDTO = {
+  eventId: string;
+  tables: TableMapTableDTO[];
+  summary: {
+    tableCount: number;
+    activeTableCount: number;
+    totalCapacity: number;
+    assignedPeople: number;
+    availableSeats: number;
+  };
+};
+
+export type AssignReservationResultDTO = {
+  assignment: TableAssignmentDTO;
+  table: TableDTO;
+  previousTableId: string | null;
+};
+
+export type UnassignReservationResultDTO = {
+  reservationId: string;
+  eventId: string;
+  previousTableId: string;
+  removed: boolean;
+};
+
+export type CheckInReservationResultDTO = {
+  assignment: TableAssignmentDTO;
+  alreadyCheckedIn: boolean;
+};
+
+export type TableMutationCountDTO = {
+  eventId: string;
+  updatedCount: number;
+};
