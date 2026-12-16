@@ -84,7 +84,7 @@ siga os guias em [`docs/deployment/`](docs/deployment/).
 - Gestão de eventos, tipos de evento e edições, incluindo edições históricas.
 - Análise de métricas por edição e comparação entre edições.
 - Módulo de mesas (mapa, atribuição, check-in e status de ocupação).
-- Servidor MCP somente leitura com sete ferramentas.
+- Servidor MCP somente leitura com dez ferramentas.
 
 ## Scripts
 

@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LoadingState } from '@/components/ui/feedback';
 import { formatMoney } from '@/lib/domain/pricing';
+import { currentPeriodEvents } from '@/lib/domain/event-period';
 
 type EditableBlock = {
   id?: string;
@@ -51,14 +52,21 @@ export default function InfoPage() {
     );
   }, [data, dirty]);
 
-  const priceLines = useMemo(() => {
-    return (data?.events ?? []).map(
-      (event) =>
-        `${event.name}: adulto ${formatMoney(event.adultPriceCents)} · criança 7–12 ${formatMoney(
-          event.childPriceCents,
-        )} · 0–6 cortesia`,
-    );
-  }, [data?.events]);
+  const currentEvents = useMemo(
+    () => currentPeriodEvents(data?.events ?? []),
+    [data?.events],
+  );
+
+  const priceLines = useMemo(
+    () =>
+      currentEvents.map(
+        (event) =>
+          `${event.name}: adulto ${formatMoney(event.adultPriceCents)} · criança 7–12 ${formatMoney(
+            event.childPriceCents,
+          )} · 0–6 cortesia`,
+      ),
+    [currentEvents],
+  );
 
   function updateBlock(index: number, patch: Partial<EditableBlock>) {
     setBlocks((current) =>
@@ -182,7 +190,7 @@ export default function InfoPage() {
           <span className="text-[10px] text-faint">1º lote / PDF</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
-          {data.events.map((event) => (
+          {currentEvents.map((event) => (
             <div key={event.id} className="rounded-xl bg-surface-raised p-4">
               <div className="flex justify-between items-center">
                 <div className="font-semibold text-sm">{event.name}</div>
