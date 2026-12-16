@@ -6,12 +6,14 @@ export {
 } from './errors.ts';
 export type { TableErrorCode } from './errors.ts';
 export type * from './dto.ts';
+export type * from './read-dto.ts';
 export type * from './ports.ts';
 export {
   TableService,
   assertCanManageTables,
   assertCanViewTables,
 } from './table-service.ts';
+export { TableReadService } from './table-read-service.ts';
 export {
   assignReservationInputSchema,
   checkInReservationInputSchema,
@@ -19,6 +21,7 @@ export {
   getReservationAssignmentInputSchema,
   getTableMapInputSchema,
   listAssignmentsInputSchema,
+  listTableAssignmentsInputSchema,
   listTablesInputSchema,
   parseInput,
   renumberTablesInputSchema,

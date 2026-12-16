@@ -12,6 +12,7 @@ import {
   type EventApplicationServices,
 } from '../application/events/index.ts';
 import { createSupabaseEventReadRepository } from '../supabase/read-repository.ts';
+import { createSupabaseTablesReadRepository } from '../supabase/tables-read-repository.ts';
 import { principalFromAuthInfo, tokenFromAuthInfo } from './auth.ts';
 import { registerEventTools } from './tools.ts';
 
@@ -22,8 +23,10 @@ function servicesFor(authInfo?: AuthInfo): EventApplicationServices {
   const principal = principalFromAuthInfo(authInfo);
   // Produção: sempre Supabase com o token do usuário. Sem fallback para JSON
   // e sem service role.
-  const repository = createSupabaseEventReadRepository(tokenFromAuthInfo(authInfo));
-  return createEventApplicationServices(repository, principal);
+  const token = tokenFromAuthInfo(authInfo);
+  const repository = createSupabaseEventReadRepository(token);
+  const tablesRepository = createSupabaseTablesReadRepository(token);
+  return createEventApplicationServices(repository, principal, { tablesRepository });
 }
 
 export type EventMcpServerOptions = {

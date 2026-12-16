@@ -57,6 +57,16 @@ export const getReservationAssignmentInputSchema = z
   .object({ reservationId: uuidSchema })
   .strict();
 
+/** Entrada da ferramenta MCP `list_table_assignments` (limite 1..100). */
+export const listTableAssignmentsInputSchema = z
+  .object({
+    eventId: uuidSchema,
+    tableId: uuidSchema.optional(),
+    checkedIn: z.boolean().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+
 export const createTableInputSchema = z
   .object({
     eventId: uuidSchema,

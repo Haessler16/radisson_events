@@ -9,6 +9,13 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { EventApplicationServices } from '../application/events/index.ts';
 import { EventReadError } from '../application/events/errors.ts';
+import { isTableError } from '../application/tables/errors.ts';
+import {
+  getReservationAssignmentInputSchema,
+  getTableMapInputSchema,
+  listTableAssignmentsInputSchema,
+  listTablesInputSchema,
+} from '../application/tables/schemas.ts';
 import {
   compareEditionsInputSchema,
   getEditionMetricsInputSchema,
@@ -24,7 +31,29 @@ type ToolTextResult = {
   isError?: boolean;
 };
 
+function tableErrorCode(code: string): string {
+  if (code === 'FORBIDDEN') return 'FORBIDDEN';
+  if (code === 'INVALID_INPUT') return 'INVALID_INPUT';
+  if (code === 'EVENT_NOT_FOUND' || code === 'TABLE_NOT_FOUND' || code === 'RESERVATION_NOT_FOUND') {
+    return 'NOT_FOUND';
+  }
+  return 'UPSTREAM_UNAVAILABLE';
+}
+
 function errorResult(error: unknown): ToolTextResult {
+  if (isTableError(error)) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            error: { code: tableErrorCode(error.code), message: error.safeMessage },
+          }),
+        },
+      ],
+    };
+  }
   const code = error instanceof EventReadError ? error.code : 'UPSTREAM_UNAVAILABLE';
   const message =
     error instanceof EventReadError
@@ -124,5 +153,49 @@ export function registerEventTools(
       inputSchema: compareEditionsInputSchema,
     },
     async (args) => run(() => services.metrics.compareEditions(args)),
+  );
+
+  server.registerTool(
+    'list_tables',
+    {
+      title: 'Listar mesas',
+      description:
+        'Lista as mesas de uma edição com capacidade, ocupação, lugares disponíveis e estado. Mesas inativas ficam ocultas por padrão. Somente leitura.',
+      inputSchema: listTablesInputSchema,
+    },
+    async (args) => run(() => services.tables.listTables(args)),
+  );
+
+  server.registerTool(
+    'get_table_map',
+    {
+      title: 'Obter mapa de mesas',
+      description:
+        'Retorna o mapa completo de uma edição com posição normalizada, rotação, mesas ativas/inativas, atribuições e resumo de ocupação. Somente leitura.',
+      inputSchema: getTableMapInputSchema,
+    },
+    async (args) => run(() => services.tables.getTableMap(args)),
+  );
+
+  server.registerTool(
+    'list_table_assignments',
+    {
+      title: 'Listar atribuições de mesas',
+      description:
+        'Lista as reservas atribuídas às mesas de uma edição, com filtros opcionais por mesa e check-in e limite de até 100 registros. Somente leitura.',
+      inputSchema: listTableAssignmentsInputSchema,
+    },
+    async (args) => run(() => services.tables.listTableAssignments(args)),
+  );
+
+  server.registerTool(
+    'get_reservation_table_assignment',
+    {
+      title: 'Obter mesa da reserva',
+      description:
+        'Retorna a mesa e a atribuição atual de uma reserva, incluindo check-in e quantidades de hóspedes. Devolve null quando a reserva não tem mesa. Somente leitura.',
+      inputSchema: getReservationAssignmentInputSchema,
+    },
+    async (args) => run(() => services.tables.getReservationTableAssignment(args)),
   );
 }

@@ -4,6 +4,13 @@
  */
 import type { TableOccupancy, TableOccupancyStatus, TableType } from '../../domain/tables.ts';
 
+export type {
+  ReservationTableAssignmentReadDTO,
+  TableAssignmentReadDTO,
+  TableMapReadDTO,
+  TableReadDTO,
+} from './read-dto.ts';
+
 export type TableOccupancyDTO = TableOccupancy & {
   status: TableOccupancyStatus;
 };

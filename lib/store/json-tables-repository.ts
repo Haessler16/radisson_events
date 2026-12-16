@@ -188,6 +188,7 @@ export class JsonTablesRepository implements TablesRepository {
 
   async listTables(query: TableListQuery): Promise<EventTableRecord[]> {
     const data = (await readData()) as TablesData;
+    this.requireEvent(data, query.eventId);
     return eventTables(data)
       .filter((table) => table.eventId === query.eventId)
       .filter((table) => query.includeInactive || table.active)
@@ -197,6 +198,7 @@ export class JsonTablesRepository implements TablesRepository {
 
   async getTableMap(query: TableMapQuery): Promise<TableMapReadModel> {
     const data = (await readData()) as TablesData;
+    this.requireEvent(data, query.eventId);
     const tables = eventTables(data)
       .filter((table) => table.eventId === query.eventId)
       .sort((a, b) => a.tableNumber - b.tableNumber || a.id.localeCompare(b.id))
@@ -210,6 +212,7 @@ export class JsonTablesRepository implements TablesRepository {
 
   async listAssignments(query: AssignmentListQuery): Promise<TableAssignmentReadModel[]> {
     const data = (await readData()) as TablesData;
+    this.requireEvent(data, query.eventId);
     let assignments = tableAssignments(data)
       .filter((assignment) => assignment.eventId === query.eventId)
       .filter((assignment) => !query.tableId || assignment.eventTableId === query.tableId)

@@ -111,13 +111,22 @@ export type CheckInRepositoryResult = {
   alreadyCheckedIn: boolean;
 };
 
-export type TablesRepository = {
+/**
+ * Contrato somente leitura para MCP e consultas operacionais.
+ *
+ * Não inclui nenhum método de escrita; o serviço de leitura recebe apenas
+ * esta interface.
+ */
+export type TablesReadRepository = {
   listTables(query: TableListQuery): Promise<EventTableRecord[]>;
   getTableMap(query: TableMapQuery): Promise<TableMapReadModel>;
   listAssignments(query: AssignmentListQuery): Promise<TableAssignmentReadModel[]>;
   getReservationAssignment(
     query: ReservationAssignmentQuery,
   ): Promise<TableAssignmentReadModel | null>;
+};
+
+export type TablesRepository = TablesReadRepository & {
   createTable(input: CreateTableRepositoryInput): Promise<EventTableRecord>;
   updateTable(input: UpdateTableRepositoryInput): Promise<EventTableRecord>;
   setTableActive(input: SetTableActiveRepositoryInput): Promise<EventTableRecord>;

@@ -38,6 +38,9 @@ export {
 import { EventReadService } from './event-read-service.ts';
 import { ReservationReadService } from './reservation-read-service.ts';
 import { MetricsService } from './metrics-service.ts';
+import { TableReadService } from '../tables/table-read-service.ts';
+import type { TablesReadRepository } from '../tables/ports.ts';
+import { JsonTablesReadRepository } from '../../store/json-tables-read-repository.ts';
 import type { Principal } from './authorization.ts';
 import type { EventReadRepository } from './ports.ts';
 
@@ -45,16 +48,24 @@ export type EventApplicationServices = {
   events: EventReadService;
   reservations: ReservationReadService;
   metrics: MetricsService;
+  tables: TableReadService;
+};
+
+export type EventApplicationServicesOptions = {
+  /** Repositório de leitura de Mesas; em produção é o Supabase com token do usuário. */
+  tablesRepository?: TablesReadRepository;
 };
 
 /** Serviços por Principal/request; nunca guardar em singleton. */
 export function createEventApplicationServices(
   repository: EventReadRepository,
   principal: Principal,
+  options: EventApplicationServicesOptions = {},
 ): EventApplicationServices {
   return {
     events: new EventReadService(repository, principal),
     reservations: new ReservationReadService(repository, principal),
     metrics: new MetricsService(repository, principal),
+    tables: new TableReadService(options.tablesRepository ?? new JsonTablesReadRepository(), principal),
   };
 }
