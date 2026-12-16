@@ -608,6 +608,41 @@ test('autorização separa 401 (sem sessão) de 403 (sem permissão)', () => {
   );
 });
 
+test('autorização: auth optional com permission continua exigindo identidade e permissão', () => {
+  const operator = {
+    method: 'supabase' as const,
+    userId: 'user-1',
+    sessionId: 'user-1',
+    role: 'operator' as const,
+  };
+  const admin = { ...operator, role: 'admin' as const };
+
+  // 1. optional sem permission: anônimo continua permitido.
+  assert.equal(authorizationFailure(null, { auth: 'optional' }), null);
+
+  // 2. optional com permission e sem sessão: 401.
+  assert.equal(
+    authorizationFailure(null, { auth: 'optional', permission: 'analytics.view' })?.status,
+    401,
+  );
+  assert.equal(
+    authorizationFailure(null, { auth: 'optional', permission: 'analytics.view' })?.message,
+    'Sessão expirada ou não autenticada.',
+  );
+
+  // 3. autenticado sem a permissão: 403.
+  assert.equal(
+    authorizationFailure(operator, { auth: 'optional', permission: 'analytics.view' })?.status,
+    403,
+  );
+
+  // 4. autenticado com a permissão: continua.
+  assert.equal(
+    authorizationFailure(admin, { auth: 'optional', permission: 'analytics.view' }),
+    null,
+  );
+});
+
 test('migration 0013 define papéis, helpers, bootstrap, RPC e auditoria', async () => {
   const sql = await fs.readFile(
     path.resolve('supabase/migrations/0013_roles_and_permissions.sql'),

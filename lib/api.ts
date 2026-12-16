@@ -59,16 +59,24 @@ export function authorizationFailure(
   identity: RequestIdentity | null,
   options: Pick<RouteOptions, 'auth' | 'permission'> = {},
 ): AuthorizationFailure | null {
-  if ((options.auth ?? 'required') === 'optional') return null;
+  const isOptional = (options.auth ?? 'required') === 'optional';
+
   if (!identity) {
-    return { status: 401, message: 'Sessão expirada ou não autenticada.' };
+    if (isOptional && !options.permission) return null;
+
+    return {
+      status: 401,
+      message: 'Sessão expirada ou não autenticada.',
+    };
   }
+
   if (options.permission && !hasPermission(identity.role, options.permission)) {
     return {
       status: 403,
       message: 'Você não tem permissão para executar esta operação.',
     };
   }
+
   return null;
 }
 
