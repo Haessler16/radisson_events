@@ -26,7 +26,7 @@
 | `app/(painel)/eventos/events-client.tsx` | Código cliente de Eventos movido desde `page.tsx`. |
 | `supabase/migrations/0013_roles_and_permissions.sql` | Roles, helpers, bootstrap, RPC de rol, auditoría por trigger, RLS de empleados. |
 | `tests/permissions.test.ts` | Matriz completa, Principal, schemas Zod, analytics en servicio. |
-| `docs/FICHA_02_ROLES_AND_PERMISSIONS.md` | Este informe. |
+| `docs/planning/FICHA_02_ROLES_AND_PERMISSIONS.md` | Este informe. |
 
 ### Modificados
 

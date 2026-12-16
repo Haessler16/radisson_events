@@ -2,7 +2,7 @@
  * Validação estrita dos inputs dos serviços. O SDK MCP valida novamente no
  * schema da ferramenta; esta camada protege chamadas internas e testes.
  */
-import { z, type ZodTypeAny } from 'zod';
+import { z } from 'zod';
 import { EventReadError } from './errors.ts';
 
 // eslint-disable-next-line no-control-regex
@@ -73,7 +73,7 @@ export const compareEditionsInputSchema = z
   })
   .strict();
 
-export function parseInput<S extends ZodTypeAny>(schema: S, input: unknown): z.output<S> {
+export function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input ?? {});
   if (!result.success) {
     throw new EventReadError('INVALID_INPUT');

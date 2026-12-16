@@ -102,7 +102,7 @@ Por uma leitura rápida, a `0003` é aditiva: cria papéis, substitui as políti
 matriz por tabelas/operações, torna a auditoria append-only, protege campos de reservas e
 pagamentos em UPDATE, e reimplementa a importação e o rate limiter com funções `SECURITY DEFINER`.
 Não apaga dados históricos nem altera valores financeiros já gravados. Os detalhes completos estão
-no script: [`supabase/migrations/0003_security_hardening.sql`](supabase/migrations/0003_security_hardening.sql).
+no script: [`supabase/migrations/0003_security_hardening.sql`](../../supabase/migrations/0003_security_hardening.sql).
 
 ## 3. Verificação somente-leitura (recomendado imediatamente após a aplicação)
 
