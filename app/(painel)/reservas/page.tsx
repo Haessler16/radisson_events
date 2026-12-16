@@ -29,6 +29,10 @@ import {
   type ReservationPeriod,
 } from '@/lib/domain/event-period';
 import { DEFAULT_PAGE_SIZE, paginate } from '@/lib/domain/pagination';
+import { apiFetch } from '@/lib/client-api';
+import { hasPermission } from '@/lib/security/permissions';
+import { buildReservationTableLookup } from '@/lib/ui/table-view-model';
+import type { TableMapDTO } from '@/lib/application/tables/dto';
 
 const STATUSES = [
   'Aguardando pagamento',
@@ -39,7 +43,8 @@ const STATUSES = [
 ] as const;
 
 function ReservationsContent() {
-  const { data } = useApp();
+  const { data, session } = useApp();
+  const canViewTables = hasPermission(session?.role, 'tables.view');
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -54,6 +59,10 @@ function ReservationsContent() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [tableFilter, setTableFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
+  const [tableMaps, setTableMaps] = useState<TableMapDTO[]>([]);
+  const [tableDataReady, setTableDataReady] = useState(false);
+  const [tableLoadFailed, setTableLoadFailed] = useState(false);
 
   const period: ReservationPeriod =
     searchParams.get('periodo') === 'historico' ? 'historical' : 'current';
@@ -99,6 +108,56 @@ function ReservationsContent() {
     [data?.reservations, periodEventIds],
   );
 
+  const periodEventIdsKey = useMemo(
+    () => periodEvents.map((event) => event.id).sort().join(','),
+    [periodEvents],
+  );
+
+  useEffect(() => {
+    if (!canViewTables) {
+      setTableMaps([]);
+      setTableDataReady(false);
+      setTableLoadFailed(false);
+      return;
+    }
+    const eventIds = periodEventIdsKey ? periodEventIdsKey.split(',') : [];
+    if (eventIds.length === 0) {
+      setTableMaps([]);
+      setTableDataReady(true);
+      setTableLoadFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setTableDataReady(false);
+    setTableLoadFailed(false);
+    void Promise.all(
+      eventIds.map(async (id) => {
+        try {
+          return await apiFetch<TableMapDTO>(
+            `/api/tables/map?eventId=${encodeURIComponent(id)}`,
+          );
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const maps = results.filter((item): item is TableMapDTO => Boolean(item));
+      setTableMaps(maps);
+      setTableLoadFailed(maps.length !== eventIds.length);
+      setTableDataReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canViewTables, periodEventIdsKey]);
+
+  const tableLookup = useMemo(() => buildReservationTableLookup(tableMaps), [tableMaps]);
+  const eventsWithTables = useMemo(
+    () => new Set(tableMaps.filter((map) => map.tables.length > 0).map((map) => map.eventId)),
+    [tableMaps],
+  );
+
   const eventIsValid = eventParam === 'all' || periodEvents.some((event) => event.id === eventParam);
   // `ano` só faz parte do contexto histórico; no período atual ele é ignorado.
   const yearSelectionInvalid = period === 'historical' && hasYearParam && !yearIsValid;
@@ -119,6 +178,11 @@ function ReservationsContent() {
       }
       if (employeeId !== 'all' && reservation.employeeId !== employeeId) return false;
       if (status !== 'all' && reservation.status !== status) return false;
+      if (canViewTables && tableFilter !== 'all') {
+        const assigned = Boolean(tableLookup[reservation.id]);
+        if (tableFilter === 'assigned' && !assigned) return false;
+        if (tableFilter === 'unassigned' && assigned) return false;
+      }
       if (reviewOnly && !needsReview(reservation)) return false;
       const day = reservation.createdAt.slice(0, 10);
       if (from && day < from) return false;
@@ -132,6 +196,9 @@ function ReservationsContent() {
     query,
     employeeId,
     status,
+    tableFilter,
+    canViewTables,
+    tableLookup,
     reviewOnly,
     from,
     to,
@@ -180,6 +247,14 @@ function ReservationsContent() {
 
   const isHistorical = period === 'historical';
   const noHistoricalData = isHistorical && !selectionInvalid && periodReservations.length === 0;
+  const selectedEventMissingTables =
+    canViewTables &&
+    tableDataReady &&
+    !isHistorical &&
+    !selectionInvalid &&
+    (eventParam === 'all' ? eventsWithTables.size === 0 : !eventsWithTables.has(eventParam));
+  const mesasLink =
+    eventParam !== 'all' ? `/mesas?eventoId=${encodeURIComponent(eventParam)}` : '/mesas';
 
   return (
     <>
@@ -317,6 +392,20 @@ function ReservationsContent() {
         </div>
       </section>
 
+      {selectedEventMissingTables && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-soft px-4 py-3 text-xs text-muted">
+          <span>
+            Nenhuma mesa configurada para{' '}
+            {eventParam === 'all' ? 'os eventos do período atual' : 'esta edição'}. As reservas
+            continuam disponíveis normalmente.
+            {tableLoadFailed && ' Não foi possível verificar todas as edições.'}
+          </span>
+          <Link href={mesasLink} className="btn-quiet !py-2 text-xs">
+            Configurar mesas
+          </Link>
+        </div>
+      )}
+
       {selectionInvalid && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <span>
@@ -338,7 +427,11 @@ function ReservationsContent() {
       )}
 
       <section className="panel p-4 mb-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div
+          className={`grid grid-cols-1 md:grid-cols-2 ${
+            canViewTables ? 'xl:grid-cols-5' : 'xl:grid-cols-4'
+          } gap-3`}
+        >
           <div className="relative min-w-0">
             <Search
               size={16}
@@ -387,6 +480,21 @@ function ReservationsContent() {
               </option>
             ))}
           </select>
+          {canViewTables && (
+            <select
+              className="field min-w-0 text-sm"
+              value={tableFilter}
+              onChange={(event) => {
+                setTableFilter(event.target.value as 'all' | 'assigned' | 'unassigned');
+                setPage(1);
+              }}
+              aria-label="Filtrar reservas por mesa"
+            >
+              <option value="all">Mesa: todas</option>
+              <option value="assigned">Com mesa</option>
+              <option value="unassigned">Sem mesa</option>
+            </select>
+          )}
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
@@ -490,6 +598,8 @@ function ReservationsContent() {
           <>
             <ReservationTable
               items={pagination.data}
+              showTableColumn={canViewTables}
+              tableByReservation={tableLookup}
               onEdit={
                 isHistorical
                   ? undefined

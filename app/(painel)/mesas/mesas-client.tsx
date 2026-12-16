@@ -1,0 +1,1123 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  CalendarDays,
+  CheckCircle2,
+  CircleDot,
+  LayoutGrid,
+  List,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { useApp } from '@/components/app-provider';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState } from '@/components/ui/empty-state';
+import { ErrorBanner } from '@/components/ui/feedback';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Modal } from '@/components/ui/modal';
+import { TableMap } from '@/components/tables/table-map';
+import { TableList } from '@/components/tables/table-list';
+import { TableDrawer } from '@/components/tables/table-drawer';
+import { TableFormDialog } from '@/components/tables/table-form-dialog';
+import { AssignDialog } from '@/components/tables/assign-dialog';
+import { apiFetch } from '@/lib/client-api';
+import { hasPermission } from '@/lib/security/permissions';
+import { AccessDenied } from '@/components/ui/access-denied';
+import type {
+  AssignReservationResultDTO,
+  CheckInReservationResultDTO,
+  TableAssignmentDTO,
+  TableDTO,
+  TableMapDTO,
+  TableMapTableDTO,
+} from '@/lib/application/tables/dto';
+import type { TableType } from '@/lib/domain/tables';
+import {
+  applyLayoutPreview,
+  initialLayoutDraftState,
+  layoutDraftReducer,
+  type TableLayoutPosition,
+} from '@/lib/ui/table-layout-state';
+import {
+  TABLE_STATUS_FILTER_OPTIONS,
+  TABLE_STATUS_LABELS,
+  TABLE_TYPE_FILTER_OPTIONS,
+  countTableStatuses,
+  filterTables,
+  listAssignableReservations,
+  operationalTableEvents,
+  planAutoLayout,
+  sortTables,
+  tableEventLabel,
+  type AssignableReservationOption,
+  type AutoLayoutItem,
+  type TableSortDirection,
+  type TableSortKey,
+  type TableStatusFilter,
+  type TableTypeFilter,
+  type TableViewMode,
+} from '@/lib/ui/table-view-model';
+
+type FormState =
+  | { mode: 'create' }
+  | { mode: 'edit'; table: TableMapTableDTO }
+  | null;
+
+type AssignDialogState =
+  | { mode: 'add'; initialTableId: string }
+  | {
+      mode: 'move';
+      reservation: AssignableReservationOption;
+      currentTableId: string;
+    }
+  | null;
+
+function MesasSkeleton() {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-4">
+      <span className="sr-only">Carregando mesas...</span>
+      <div className="h-16 animate-pulse rounded-2xl bg-surface-soft" />
+      <div className="h-20 animate-pulse rounded-2xl bg-surface-soft" />
+      <div className="h-14 animate-pulse rounded-2xl bg-surface-soft" />
+      <div className="h-[420px] animate-pulse rounded-2xl bg-surface-soft" />
+    </div>
+  );
+}
+
+function shapeClass(tableType: TableType, size: 'mini' | 'full' = 'mini'): string {
+  if (size === 'mini') {
+    return tableType === 'two'
+      ? 'h-9 w-9 rounded-full'
+      : tableType === 'four'
+        ? 'h-10 w-10 rounded-lg'
+        : 'h-12 w-12 rounded-xl';
+  }
+  return tableType === 'two'
+    ? 'h-14 w-14 rounded-full'
+    : tableType === 'four'
+      ? 'h-16 w-16 rounded-lg'
+      : 'h-20 w-20 rounded-xl';
+}
+
+function AutoLayoutPreview({
+  items,
+  tables,
+}: {
+  items: AutoLayoutItem[];
+  tables: TableMapTableDTO[];
+}) {
+  const byId = useMemo(() => new Map(tables.map((table) => [table.id, table])), [tables]);
+  return (
+    <div className="relative h-56 w-full overflow-hidden rounded-2xl border border-line bg-surface-soft sm:h-64">
+      <div className="absolute inset-4 sm:inset-6">
+        {items.map((item) => {
+          const table = byId.get(item.tableId);
+          if (!table) return null;
+          return (
+            <div
+              key={item.tableId}
+              className="absolute"
+              style={{
+                left: `${item.positionX * 100}%`,
+                top: `${item.positionY * 100}%`,
+                transform: 'translate(-50%, -50%)',
+              }}
+            >
+              <div
+                className={`flex items-center justify-center border-2 border-gold bg-surface text-xs font-bold text-ink shadow-sm ${shapeClass(
+                  table.tableType,
+                )}`}
+              >
+                {item.tableNumber}
+              </div>
+            </div>
+          );
+        })}
+        {items.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center text-xs text-faint">
+            Nenhuma mesa ativa para distribuir.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function MesasClient() {
+  const { data, session, loading, notify, actor } = useApp();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const canView = hasPermission(session?.role, 'tables.view');
+  const canManage = hasPermission(session?.role, 'tables.manage');
+
+  const events = useMemo(
+    () => operationalTableEvents(data?.events ?? []),
+    [data?.events],
+  );
+  const initialEventParam = searchParams.get('eventoId');
+  const initialTableParam = searchParams.get('mesa');
+
+  const [eventId, setEventId] = useState('');
+  const [view, setView] = useState<TableViewMode>('map');
+  const [statusFilter, setStatusFilter] = useState<TableStatusFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TableTypeFilter>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sortKey, setSortKey] = useState<TableSortKey>('number');
+  const [sortDirection, setSortDirection] = useState<TableSortDirection>('asc');
+
+  const [map, setMap] = useState<TableMapDTO | null>(null);
+  const [mapLoading, setMapLoading] = useState(true);
+  const [mapError, setMapError] = useState('');
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [layoutState, dispatchLayout] = useReducer(
+    layoutDraftReducer,
+    initialLayoutDraftState,
+  );
+
+  const [formState, setFormState] = useState<FormState>(null);
+  const [pendingToggleTable, setPendingToggleTable] = useState<TableMapTableDTO | null>(null);
+  const [pendingUnassign, setPendingUnassign] = useState<TableAssignmentDTO | null>(null);
+  const [assignDialog, setAssignDialog] = useState<AssignDialogState>(null);
+
+  const [autoLayoutOpen, setAutoLayoutOpen] = useState(false);
+  const [autoLayoutItems, setAutoLayoutItems] = useState<AutoLayoutItem[]>([]);
+  const [autoLayoutBusy, setAutoLayoutBusy] = useState(false);
+  const [autoLayoutError, setAutoLayoutError] = useState('');
+
+  const loadSeq = useRef(0);
+  const openedInitialTableRef = useRef<string | null>(null);
+
+  // Em telas pequenas a lista é a alternativa prática; o mapa continua disponível.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(max-width: 767px)').matches) setView('list');
+  }, []);
+
+  // Debounce da busca: nenhuma consulta por tecla e filtro local sobre o mapa.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchInput), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    if (!events.length) {
+      setEventId('');
+      return;
+    }
+    const fromUrl = initialEventParam
+      ? events.find((event) => event.id === initialEventParam)
+      : undefined;
+    if (fromUrl) {
+      setEventId((current) => (current === fromUrl.id ? current : fromUrl.id));
+      return;
+    }
+    setEventId((current) =>
+      current && events.some((event) => event.id === current) ? current : events[0].id,
+    );
+  }, [events, initialEventParam]);
+
+  const loadMap = useCallback(
+    async (id: string, silent = false): Promise<void> => {
+      if (!id) return;
+      const seq = ++loadSeq.current;
+      if (!silent) {
+        setMapLoading(true);
+        setMapError('');
+      }
+      try {
+        const result = await apiFetch<TableMapDTO>(
+          `/api/tables/map?eventId=${encodeURIComponent(id)}`,
+        );
+        if (seq !== loadSeq.current) return;
+        setMap(result);
+        setMapError('');
+      } catch (requestError) {
+        if (seq !== loadSeq.current) return;
+        const message =
+          requestError instanceof Error
+            ? requestError.message
+            : 'Não foi possível carregar as mesas.';
+        setMapError(message);
+        if (!silent) notify(message, 'error');
+      } finally {
+        if (seq === loadSeq.current) setMapLoading(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    if (!eventId) return;
+    setMap(null);
+    setSelectedTableId(null);
+    setFormState(null);
+    setPendingToggleTable(null);
+    setPendingUnassign(null);
+    setAssignDialog(null);
+    setAutoLayoutOpen(false);
+    dispatchLayout({ type: 'saved' });
+    void loadMap(eventId, false);
+  }, [eventId, loadMap]);
+
+  useEffect(() => {
+    if (!map || !initialTableParam) return;
+    const key = `${eventId}:${initialTableParam}`;
+    if (openedInitialTableRef.current === key) return;
+    if (map.tables.some((table) => table.id === initialTableParam)) {
+      setSelectedTableId(initialTableParam);
+      openedInitialTableRef.current = key;
+    } else if (!mapLoading) {
+      openedInitialTableRef.current = key;
+    }
+  }, [map, mapLoading, initialTableParam, eventId]);
+
+  const tableRequest = useCallback(
+    async <T,>(path: string, method: string, body?: unknown): Promise<T> =>
+      apiFetch<T>(
+        path,
+        {
+          method,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        { employeeId: actor.employeeId, label: actor.label },
+      ),
+    [actor.employeeId, actor.label],
+  );
+
+  const effectiveTables = useMemo(
+    () => applyLayoutPreview(map?.tables ?? [], layoutState.preview),
+    [map, layoutState.preview],
+  );
+  const selectedTable = useMemo(
+    () => effectiveTables.find((table) => table.id === selectedTableId) ?? null,
+    [effectiveTables, selectedTableId],
+  );
+  const filteredTables = useMemo(
+    () =>
+      sortTables(
+        filterTables(effectiveTables, {
+          status: statusFilter,
+          type: typeFilter,
+          search: debouncedSearch,
+        }),
+        sortKey,
+        sortDirection,
+      ),
+    [effectiveTables, statusFilter, typeFilter, debouncedSearch, sortKey, sortDirection],
+  );
+  const mapTables = useMemo(
+    () => filteredTables.filter((table) => table.active),
+    [filteredTables],
+  );
+  const counts = useMemo(() => countTableStatuses(effectiveTables), [effectiveTables]);
+  const assignedReservationIds = useMemo(
+    () =>
+      new Set(
+        (map?.tables ?? []).flatMap((table) =>
+          table.assignments.map((assignment) => assignment.reservationId),
+        ),
+      ),
+    [map],
+  );
+  const assignableReservations = useMemo(
+    () =>
+      eventId
+        ? listAssignableReservations(data?.reservations ?? [], {
+            eventId,
+            assignedReservationIds,
+          })
+        : [],
+    [data?.reservations, eventId, assignedReservationIds],
+  );
+  const currentEvent = events.find((event) => event.id === eventId) ?? null;
+  const currentEventLabel = currentEvent ? tableEventLabel(currentEvent) : undefined;
+  const hasActiveFilters =
+    statusFilter !== 'all' || typeFilter !== 'all' || searchInput.trim().length > 0;
+
+  function clearFilters() {
+    setStatusFilter('all');
+    setTypeFilter('all');
+    setSearchInput('');
+    setDebouncedSearch('');
+  }
+
+  function changeEvent(nextId: string) {
+    if (nextId === eventId) return;
+    setEventId(nextId);
+    setSelectedTableId(null);
+    openedInitialTableRef.current = null;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('eventoId', nextId);
+    params.delete('mesa');
+    router.replace(`/mesas?${params.toString()}`, { scroll: false });
+  }
+
+  function handleSort(key: TableSortKey) {
+    if (key === sortKey) {
+      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
+    setSortKey(key);
+    setSortDirection('asc');
+  }
+
+  async function handleMoveTable(item: TableLayoutPosition) {
+    if (!canManage || !eventId) return;
+    dispatchLayout({ type: 'saving', items: [item] });
+    try {
+      await tableRequest('/api/tables/layout', 'PATCH', {
+        eventId,
+        items: [item],
+      });
+      await loadMap(eventId, true);
+      dispatchLayout({ type: 'saved' });
+      notify('Posição da mesa salva.');
+    } catch (requestError) {
+      const message =
+        requestError instanceof Error
+          ? requestError.message
+          : 'Não foi possível salvar o layout.';
+      dispatchLayout({ type: 'failed', message });
+      notify(message, 'error');
+    }
+  }
+
+  async function handleCreateTable(input: {
+    tableNumber: number;
+    tableType: TableType;
+    capacity: number;
+    rotation: number;
+  }) {
+    if (!eventId) return;
+    const pseudo = [
+      ...effectiveTables
+        .filter((table) => table.active)
+        .map((table) => ({
+          id: table.id,
+          tableNumber: table.tableNumber,
+          active: table.active,
+          rotation: table.rotation,
+        })),
+      {
+        id: '__new__',
+        tableNumber: input.tableNumber,
+        active: true,
+        rotation: input.rotation,
+      },
+    ];
+    const planned = planAutoLayout(pseudo).find((item) => item.tableId === '__new__');
+    const positionX = planned?.positionX ?? 0.5;
+    const positionY = planned?.positionY ?? 0.5;
+    const result = await tableRequest<{ table: TableDTO }>('/api/tables', 'POST', {
+      eventId,
+      tableNumber: input.tableNumber,
+      tableType: input.tableType,
+      capacity: input.capacity,
+      positionX,
+      positionY,
+      rotation: input.rotation,
+    });
+    await loadMap(eventId, true);
+    setSelectedTableId(result.table.id);
+    notify('Mesa adicionada.');
+  }
+
+  async function handleEditTable(
+    table: TableMapTableDTO,
+    input: {
+      tableNumber: number;
+      tableType: TableType;
+      capacity: number;
+      rotation: number;
+    },
+  ) {
+    if (!eventId) return;
+    try {
+      await tableRequest(`/api/tables/${table.id}`, 'PATCH', {
+        eventId,
+        tableNumber: input.tableNumber,
+        tableType: input.tableType,
+        capacity: input.capacity,
+        active: table.active,
+      });
+      if (input.rotation !== table.rotation) {
+        await tableRequest('/api/tables/layout', 'PATCH', {
+          eventId,
+          items: [
+            {
+              tableId: table.id,
+              positionX: table.positionX,
+              positionY: table.positionY,
+              rotation: input.rotation,
+            },
+          ],
+        });
+      }
+      await loadMap(eventId, true);
+      notify('Mesa atualizada.');
+    } catch (requestError) {
+      await loadMap(eventId, true).catch(() => undefined);
+      throw requestError;
+    }
+  }
+
+  async function handleFormSubmit(input: {
+    tableNumber: number;
+    tableType: TableType;
+    capacity: number;
+    rotation: number;
+  }) {
+    if (!formState) return;
+    if (formState.mode === 'create') {
+      await handleCreateTable(input);
+    } else {
+      await handleEditTable(formState.table, input);
+    }
+  }
+
+  function handleToggleActive(table: TableMapTableDTO) {
+    if (!canManage) return;
+    if (table.active && (table.assignments.length > 0 || table.occupancy.assignedPeople > 0)) {
+      notify('A mesa possui reservas atribuídas e não pode ser desativada.', 'error');
+      return;
+    }
+    setPendingToggleTable(table);
+  }
+
+  async function confirmToggleActive() {
+    if (!pendingToggleTable) return;
+    const table = pendingToggleTable;
+    const nextActive = !table.active;
+    await tableRequest(`/api/tables/${table.id}`, 'PATCH', {
+      eventId: table.eventId,
+      active: nextActive,
+    });
+    await loadMap(eventId, true);
+    notify(nextActive ? 'Mesa reativada.' : 'Mesa desativada.');
+  }
+
+  async function confirmUnassign() {
+    if (!pendingUnassign) return;
+    const assignment = pendingUnassign;
+    await tableRequest('/api/tables/unassign', 'POST', {
+      reservationId: assignment.reservationId,
+      eventId: assignment.eventId,
+    });
+    await loadMap(eventId, true);
+    notify('Reserva desasignada da mesa.');
+  }
+
+  async function handleCheckIn(assignment: TableAssignmentDTO) {
+    try {
+      const result = await tableRequest<CheckInReservationResultDTO>(
+        '/api/tables/check-in',
+        'POST',
+        {
+          reservationId: assignment.reservationId,
+          eventId: assignment.eventId,
+        },
+      );
+      await loadMap(eventId, true);
+      notify(
+        result.alreadyCheckedIn
+          ? 'Check-in já estava registrado para esta reserva.'
+          : 'Check-in registrado com sucesso.',
+        result.alreadyCheckedIn ? 'info' : 'success',
+      );
+    } catch (requestError) {
+      notify(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Não foi possível registrar o check-in.',
+        'error',
+      );
+    }
+  }
+
+  function openAssignFromTable(table: TableMapTableDTO) {
+    if (!canManage) return;
+    setAssignDialog({ mode: 'add', initialTableId: table.id });
+  }
+
+  function openChangeTable(assignment: TableAssignmentDTO) {
+    if (!canManage) return;
+    const reservation = assignment.reservation;
+    setAssignDialog({
+      mode: 'move',
+      currentTableId: assignment.tableId,
+      reservation: {
+        id: reservation.id,
+        eventId: reservation.eventId,
+        guestName: reservation.guestName,
+        bookingCode: reservation.bookingCode,
+        adults: reservation.adults,
+        children: reservation.children,
+        courtesy: reservation.courtesy,
+        totalGuests: reservation.totalGuests,
+      },
+    });
+  }
+
+  async function handleAssignConfirm(input: { reservationId: string; tableId: string }) {
+    const mode = assignDialog?.mode ?? 'add';
+    const result = await tableRequest<AssignReservationResultDTO>(
+      '/api/tables/assign',
+      'POST',
+      input,
+    );
+    await loadMap(eventId, true);
+    notify(
+      mode === 'move' || result.previousTableId
+        ? 'Reserva movida para a nova mesa.'
+        : 'Reserva atribuída à mesa.',
+    );
+  }
+
+  function openAutoLayout() {
+    const items = planAutoLayout(effectiveTables);
+    if (items.length === 0) {
+      notify('Nenhuma mesa ativa para distribuir.', 'info');
+      return;
+    }
+    setAutoLayoutItems(items);
+    setAutoLayoutError('');
+    setAutoLayoutOpen(true);
+  }
+
+  async function confirmAutoLayout() {
+    if (!eventId || autoLayoutItems.length === 0) return;
+    setAutoLayoutBusy(true);
+    setAutoLayoutError('');
+    try {
+      await tableRequest('/api/tables/layout', 'PATCH', {
+        eventId,
+        items: autoLayoutItems.map((item) => ({
+          tableId: item.tableId,
+          positionX: item.positionX,
+          positionY: item.positionY,
+          rotation: item.rotation,
+        })),
+      });
+      await loadMap(eventId, true);
+      notify(`${autoLayoutItems.length} mesa(s) distribuída(s) no layout.`);
+      setAutoLayoutOpen(false);
+    } catch (requestError) {
+      setAutoLayoutError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Não foi possível salvar a distribuição automática.',
+      );
+    } finally {
+      setAutoLayoutBusy(false);
+    }
+  }
+
+  if (!canView) {
+    return (
+      <AccessDenied
+        title="Mesas restrito"
+        description="Seu perfil não tem permissão para acessar a gestão de mesas."
+      />
+    );
+  }
+
+  if (loading || !data) {
+    return <MesasSkeleton />;
+  }
+
+  const nextNumberRaw = effectiveTables.reduce(
+    (highest, table) => Math.max(highest, table.tableNumber),
+    0,
+  );
+  const nextNumber = nextNumberRaw >= 9999 ? 1 : nextNumberRaw + 1;
+  const existingNumbers = effectiveTables
+    .filter(
+      (table) => !(formState?.mode === 'edit' && table.id === formState.table.id),
+    )
+    .map((table) => table.tableNumber);
+  const pendingUnassignTableNumber = pendingUnassign
+    ? (effectiveTables.find((table) => table.id === pendingUnassign.tableId)?.tableNumber ??
+      null)
+    : null;
+
+  const header = (
+    <PageHeader
+      eyebrow="OPERAÇÃO DE MESAS"
+      title="Mesas"
+      subtitle="Organize a distribuição dos hóspedes e acompanhe a ocupação do evento."
+      actions={
+        events.length > 0 ? (
+          <label className="flex items-center gap-2 text-[10px] font-semibold text-muted">
+            <CalendarDays size={14} aria-hidden />
+            <span className="sr-only">Selecionar edição</span>
+            <select
+              className="field !w-auto !py-2 text-xs"
+              value={eventId}
+              onChange={(event) => changeEvent(event.target.value)}
+              aria-label="Selecionar edição"
+            >
+              {events.map((event) => (
+                <option key={event.id} value={event.id}>
+                  {tableEventLabel(event)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : undefined
+      }
+    />
+  );
+
+  if (events.length === 0) {
+    return (
+      <>
+        {header}
+        <section className="panel">
+          <EmptyState
+            icon={CalendarDays}
+            title="Nenhuma edição operacional disponível"
+            description="As mesas pertencem a uma edição do período operacional atual. Ative uma edição em Eventos para começar."
+            action={
+              hasPermission(session?.role, 'events.manage') ? (
+                <Link href="/eventos" className="btn-primary">
+                  Ir para Eventos
+                </Link>
+              ) : undefined
+            }
+          />
+        </section>
+      </>
+    );
+  }
+
+  const summaryItems = [
+    {
+      label: 'Mesas ativas',
+      value: String(counts.active),
+      icon: LayoutGrid,
+    },
+    {
+      label: 'Disponíveis',
+      value: String(counts.available),
+      icon: CheckCircle2,
+    },
+    {
+      label: 'Parciais',
+      value: String(counts.partial),
+      icon: CircleDot,
+    },
+    {
+      label: 'Completas',
+      value: String(counts.full),
+      icon: Users,
+    },
+    {
+      label: 'Pessoas alocadas',
+      value: String(map?.summary.assignedPeople ?? 0),
+      icon: Users,
+    },
+    {
+      label: 'Lugares disponíveis',
+      value: String(map?.summary.availableSeats ?? 0),
+      icon: MapPin,
+    },
+  ];
+
+  return (
+    <>
+      {header}
+
+      {mapLoading && !map ? (
+        <MesasSkeleton />
+      ) : mapError && !map ? (
+        <section className="panel p-6">
+          <ErrorBanner
+            title="Não foi possível carregar as mesas"
+            message={mapError}
+          />
+          <button
+            type="button"
+            className="btn-primary mt-4 flex items-center gap-2"
+            onClick={() => void loadMap(eventId, false)}
+          >
+            <RefreshCw size={14} /> Tentar novamente
+          </button>
+        </section>
+      ) : (
+        <>
+          <section className="panel mb-4 p-4" aria-label="Resumo das mesas">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+              {summaryItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.label} className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] text-muted">
+                      <Icon size={12} aria-hidden /> {item.label}
+                    </div>
+                    <div className="mt-1 text-xl font-semibold tracking-tight">
+                      {item.value}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="panel mb-4 p-4">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="Modo de visualização"
+                  className="inline-flex rounded-[12px] border border-line-strong bg-surface p-1"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={view === 'map'}
+                    className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
+                      view === 'map'
+                        ? 'bg-gold font-semibold text-on-accent'
+                        : 'text-ink-soft hover:bg-surface-soft'
+                    }`}
+                    onClick={() => setView('map')}
+                  >
+                    <MapIcon size={14} aria-hidden /> Mapa
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === 'list'}
+                    className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
+                      view === 'list'
+                        ? 'bg-gold font-semibold text-on-accent'
+                        : 'text-ink-soft hover:bg-surface-soft'
+                    }`}
+                    onClick={() => setView('list')}
+                  >
+                    <List size={14} aria-hidden /> Lista
+                  </button>
+                </div>
+
+                <select
+                  className="field !w-auto min-w-[132px] !py-2 text-xs"
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value as TableStatusFilter)}
+                  aria-label="Filtrar por estado"
+                >
+                  {TABLE_STATUS_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="field !w-auto min-w-[142px] !py-2 text-xs"
+                  value={typeFilter}
+                  onChange={(event) => setTypeFilter(event.target.value as TableTypeFilter)}
+                  aria-label="Filtrar por tipo de mesa"
+                >
+                  {TABLE_TYPE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="relative min-w-[200px] flex-1 sm:flex-none">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint"
+                    aria-hidden
+                  />
+                  <input
+                    className="field !py-2 !pl-9 text-xs"
+                    placeholder="Buscar mesa ou reserva..."
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    aria-label="Buscar por número da mesa ou reserva"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
+                {canManage && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-primary flex items-center gap-2"
+                      onClick={() => setFormState({ mode: 'create' })}
+                    >
+                      <Plus size={14} /> Adicionar mesa
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet flex items-center gap-2"
+                      onClick={openAutoLayout}
+                    >
+                      <Sparkles size={14} /> Distribuição automática
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="btn-quiet !p-2.5"
+                  onClick={() => void loadMap(eventId, true)}
+                  title="Atualizar mesas"
+                  aria-label="Atualizar mesas"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+              <span>
+                {filteredTables.length} de {effectiveTables.length} mesa(s)
+                {currentEventLabel ? ` · ${currentEventLabel}` : ''}
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="text-[11px] font-semibold text-gold hover:underline"
+                  onClick={clearFilters}
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+          </section>
+
+          {mapError && map && (
+            <div className="mb-4">
+              <ErrorBanner
+                title="Falha ao atualizar as mesas"
+                message={mapError}
+              />
+            </div>
+          )}
+
+          {layoutState.status === 'error' && layoutState.error && (
+            <div className="mb-4 flex flex-wrap items-start gap-2">
+              <ErrorBanner
+                className="min-w-0 flex-1"
+                title="Layout não salvo"
+                message={`${layoutState.error} As posições persistidas foram restauradas.`}
+              />
+              <button
+                type="button"
+                className="btn-quiet !py-2 text-xs"
+                onClick={() => dispatchLayout({ type: 'clear-error' })}
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+
+          {effectiveTables.length === 0 ? (
+            <section className="panel">
+              <EmptyState
+                icon={LayoutGrid}
+                title="Nenhuma mesa cadastrada nesta edição"
+                description="Adicione a primeira mesa para começar a distribuir os hóspedes e acompanhar a ocupação."
+                action={
+                  canManage ? (
+                    <button
+                      type="button"
+                      className="btn-primary flex items-center gap-2"
+                      onClick={() => setFormState({ mode: 'create' })}
+                    >
+                      <Plus size={15} /> Adicionar mesa
+                    </button>
+                  ) : undefined
+                }
+              />
+            </section>
+          ) : filteredTables.length === 0 ? (
+            <section className="panel">
+              <EmptyState
+                icon={Search}
+                title="Nenhuma mesa encontrada"
+                description="Ajuste os filtros ou a busca para encontrar as mesas desta edição."
+                action={
+                  <button type="button" className="btn-quiet" onClick={clearFilters}>
+                    Limpar filtros
+                  </button>
+                }
+              />
+            </section>
+          ) : view === 'map' ? (
+            mapTables.length === 0 ? (
+              <section className="panel">
+                <EmptyState
+                  icon={LayoutGrid}
+                  title="Nenhuma mesa ativa neste filtro"
+                  description="As mesas encontradas estão inativas. Use a vista de lista para reativá-las."
+                  action={
+                    <button type="button" className="btn-quiet" onClick={() => setView('list')}>
+                      Ver lista
+                    </button>
+                  }
+                />
+              </section>
+            ) : (
+              <section className="panel p-3 sm:p-4">
+                <TableMap
+                  tables={mapTables}
+                  selectedTableId={selectedTableId}
+                  onSelect={setSelectedTableId}
+                  onMoveTable={handleMoveTable}
+                  canManage={canManage}
+                  saving={layoutState.status === 'saving'}
+                  layoutError={layoutState.status === 'error' ? layoutState.error : null}
+                />
+              </section>
+            )
+          ) : (
+            <section className="panel overflow-hidden">
+              <TableList
+                tables={filteredTables}
+                selectedTableId={selectedTableId}
+                canManage={canManage}
+                sortKey={sortKey}
+                sortDirection={sortDirection}
+                onSort={handleSort}
+                onSelect={setSelectedTableId}
+                onEdit={(table) => setFormState({ mode: 'edit', table })}
+                onToggleActive={handleToggleActive}
+              />
+            </section>
+          )}
+
+          {selectedTable && (
+            <TableDrawer
+              table={selectedTable}
+              eventLabel={currentEventLabel}
+              canManage={canManage}
+              savingLayout={layoutState.status === 'saving'}
+              onClose={() => setSelectedTableId(null)}
+              onMoveTable={handleMoveTable}
+              onAssign={openAssignFromTable}
+              onChangeTable={openChangeTable}
+              onUnassign={(assignment) => setPendingUnassign(assignment)}
+              onCheckIn={handleCheckIn}
+              onEdit={(table) => setFormState({ mode: 'edit', table })}
+              onToggleActive={handleToggleActive}
+            />
+          )}
+
+          {formState && (
+            <TableFormDialog
+              mode={formState.mode}
+              table={formState.mode === 'edit' ? formState.table : null}
+              nextNumber={nextNumber}
+              existingNumbers={existingNumbers}
+              onClose={() => setFormState(null)}
+              onSubmit={handleFormSubmit}
+            />
+          )}
+
+          {assignDialog && (
+            <AssignDialog
+              mode={assignDialog.mode}
+              tables={effectiveTables}
+              reservations={assignableReservations}
+              reservation={assignDialog.mode === 'move' ? assignDialog.reservation : null}
+              initialTableId={
+                assignDialog.mode === 'add' ? assignDialog.initialTableId : null
+              }
+              currentTableId={
+                assignDialog.mode === 'move' ? assignDialog.currentTableId : null
+              }
+              onClose={() => setAssignDialog(null)}
+              onConfirm={handleAssignConfirm}
+              onRefresh={() => loadMap(eventId, true)}
+            />
+          )}
+
+          <ConfirmDialog
+            open={Boolean(pendingToggleTable)}
+            title={pendingToggleTable?.active ? 'Desativar mesa?' : 'Reativar mesa?'}
+            message={
+              pendingToggleTable?.active
+                ? `A mesa ${pendingToggleTable.tableNumber} ficará inativa e não aceitará novas atribuições. Não há reservas atribuídas a ela.`
+                : `A mesa ${pendingToggleTable?.tableNumber ?? ''} voltará a ficar disponível para novas atribuições.`
+            }
+            confirmLabel={pendingToggleTable?.active ? 'Desativar mesa' : 'Reativar mesa'}
+            danger={Boolean(pendingToggleTable?.active)}
+            onConfirm={confirmToggleActive}
+            onClose={() => setPendingToggleTable(null)}
+          />
+
+          <ConfirmDialog
+            open={Boolean(pendingUnassign)}
+            title="Desasignar reserva?"
+            message={
+              pendingUnassign
+                ? `A reserva de ${pendingUnassign.reservation.guestName} será removida da mesa${
+                    pendingUnassignTableNumber ? ` ${pendingUnassignTableNumber}` : ''
+                  }. A ocupação e os lugares disponíveis serão recalculados.`
+                : ''
+            }
+            confirmLabel="Desasignar reserva"
+            danger
+            onConfirm={confirmUnassign}
+            onClose={() => setPendingUnassign(null)}
+          />
+
+          {autoLayoutOpen && (
+            <Modal
+              title="Distribuição automática"
+              eyebrow="PRÉ-VISUALIZAÇÃO DO LAYOUT"
+              subtitle="As posições das mesas ativas serão organizadas em grade, com separação visual. Números, capacidades, tipos e atribuições não mudam."
+              onClose={() => {
+                if (!autoLayoutBusy) setAutoLayoutOpen(false);
+              }}
+              maxWidth="max-w-[760px]"
+              footer={
+                <>
+                  {autoLayoutError && (
+                    <ErrorBanner className="w-full" message={autoLayoutError} />
+                  )}
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => setAutoLayoutOpen(false)}
+                    disabled={autoLayoutBusy}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary flex items-center gap-2"
+                    onClick={() => void confirmAutoLayout()}
+                    disabled={autoLayoutBusy || autoLayoutItems.length === 0}
+                  >
+                    {autoLayoutBusy && <Loader2 size={15} className="animate-spin" />}
+                    {autoLayoutBusy ? 'Salvando layout...' : 'Confirmar distribuição'}
+                  </button>
+                </>
+              }
+            >
+              <div className="space-y-3">
+                <AutoLayoutPreview items={autoLayoutItems} tables={effectiveTables} />
+                <p className="text-[11px] text-muted">
+                  {autoLayoutItems.length} mesa(s) ativa(s) serão reposicionadas em uma única
+                  operação de lote. Esta ação não altera reservas nem ocupação.
+                </p>
+              </div>
+            </Modal>
+          )}
+        </>
+      )}
+    </>
+  );
+}

@@ -1,7 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { AlertTriangle, Pencil, ShieldAlert } from 'lucide-react';
 import type { ReservationView } from '@/lib/domain/types';
+import type { ReservationTableInfo } from '@/lib/ui/table-view-model';
 import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
 import { StatusPill } from '../ui/status-pill';
@@ -22,10 +24,14 @@ export function ReservationTable({
   items,
   onEdit,
   emptyMessage = 'Nenhuma reserva encontrada.',
+  showTableColumn = false,
+  tableByReservation,
 }: {
   items: ReservationView[];
   onEdit?: (reservation: ReservationView) => void;
   emptyMessage?: string;
+  showTableColumn?: boolean;
+  tableByReservation?: Record<string, ReservationTableInfo>;
 }) {
   return (
     <div className="table-wrap">
@@ -34,6 +40,7 @@ export function ReservationTable({
           <tr>
             <th>Hóspede</th>
             <th>Evento</th>
+            {showTableColumn && <th>Mesa</th>}
             <th>Convidados</th>
             <th>Valor total</th>
             <th>Pagamento</th>
@@ -45,12 +52,19 @@ export function ReservationTable({
         <tbody>
           {items.length === 0 ? (
             <tr>
-              <td colSpan={onEdit ? 8 : 7} className="text-center text-faint py-10">
+              <td
+                colSpan={7 + (showTableColumn ? 1 : 0) + (onEdit ? 1 : 0)}
+                className="text-center text-faint py-10"
+              >
                 {emptyMessage}
               </td>
             </tr>
           ) : (
-            items.map((reservation) => (
+            items.map((reservation) => {
+              const tableInfo = showTableColumn
+                ? tableByReservation?.[reservation.id]
+                : undefined;
+              return (
               <tr key={reservation.id} className="hover:bg-surface-raised">
                 <td>
                   <div className="font-semibold text-ink-soft flex items-center gap-1.5">
@@ -80,6 +94,23 @@ export function ReservationTable({
                     <div className="text-[9px] text-ink-soft mt-1">Lista de espera</div>
                   )}
                 </td>
+                {showTableColumn && (
+                  <td className="whitespace-nowrap">
+                    {tableInfo ? (
+                      <Link
+                        href={`/mesas?eventoId=${encodeURIComponent(
+                          tableInfo.eventId,
+                        )}&mesa=${encodeURIComponent(tableInfo.tableId)}`}
+                        className="pill border border-gold bg-gold-soft font-semibold text-ink hover:underline"
+                        title={`Abrir o detalhe da mesa ${tableInfo.tableNumber}`}
+                      >
+                        Mesa {tableInfo.tableNumber}
+                      </Link>
+                    ) : (
+                      <span className="text-faint">Não atribuída</span>
+                    )}
+                  </td>
+                )}
                 <td className="whitespace-nowrap">
                   {reservation.adults} ad. · {reservation.children} cr.
                   {reservation.courtesy > 0 && (
@@ -160,7 +191,8 @@ export function ReservationTable({
                   </td>
                 )}
               </tr>
-            ))
+              );
+            })
           )}
         </tbody>
       </table>
