@@ -54,6 +54,12 @@ export type CreateTableRepositoryInput = {
   requestId: string | null;
 };
 
+export type DeleteTablesRepositoryInput = {
+  eventId: string;
+  tableIds: string[];
+  requestId: string | null;
+};
+
 export type UpdateTableRepositoryInput = {
   eventId: string;
   tableId: string;
@@ -128,6 +134,7 @@ export type TablesReadRepository = {
 
 export type TablesRepository = TablesReadRepository & {
   createTable(input: CreateTableRepositoryInput): Promise<EventTableRecord>;
+  deleteTables(input: DeleteTablesRepositoryInput): Promise<number>;
   updateTable(input: UpdateTableRepositoryInput): Promise<EventTableRecord>;
   setTableActive(input: SetTableActiveRepositoryInput): Promise<EventTableRecord>;
   renumberTables(input: RenumberTablesRepositoryInput): Promise<number>;

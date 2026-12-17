@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
@@ -28,6 +29,11 @@ import { TableMap } from '@/components/tables/table-map';
 import { TableList } from '@/components/tables/table-list';
 import { TableDrawer } from '@/components/tables/table-drawer';
 import { TableFormDialog } from '@/components/tables/table-form-dialog';
+import {
+  TableBulkDialog,
+  type BulkTableCreateInput,
+} from '@/components/tables/table-bulk-dialog';
+import { TableDeleteDialog } from '@/components/tables/table-delete-dialog';
 import { AssignDialog } from '@/components/tables/assign-dialog';
 import { apiFetch } from '@/lib/client-api';
 import { hasPermission } from '@/lib/security/permissions';
@@ -185,6 +191,8 @@ export default function MesasClient() {
   );
 
   const [formState, setFormState] = useState<FormState>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [pendingToggleTable, setPendingToggleTable] = useState<TableMapTableDTO | null>(null);
   const [pendingUnassign, setPendingUnassign] = useState<TableAssignmentDTO | null>(null);
   const [assignDialog, setAssignDialog] = useState<AssignDialogState>(null);
@@ -261,6 +269,8 @@ export default function MesasClient() {
     setMap(null);
     setSelectedTableId(null);
     setFormState(null);
+    setBulkOpen(false);
+    setDeleteOpen(false);
     setPendingToggleTable(null);
     setPendingUnassign(null);
     setAssignDialog(null);
@@ -297,6 +307,10 @@ export default function MesasClient() {
   const effectiveTables = useMemo(
     () => applyLayoutPreview(map?.tables ?? [], layoutState.preview),
     [map, layoutState.preview],
+  );
+  const activeTables = useMemo(
+    () => effectiveTables.filter((table) => table.active),
+    [effectiveTables],
   );
   const selectedTable = useMemo(
     () => effectiveTables.find((table) => table.id === selectedTableId) ?? null,
@@ -432,6 +446,37 @@ export default function MesasClient() {
     notify('Mesa adicionada.');
   }
 
+  async function handleBulkCreate(tables: BulkTableCreateInput[]) {
+    if (!eventId) return;
+    const result = await tableRequest<{
+      eventId: string;
+      tables: TableDTO[];
+      createdCount: number;
+    }>('/api/tables/bulk', 'POST', {
+      eventId,
+      tables,
+    });
+    await loadMap(eventId, true);
+    notify(`${result.createdCount} mesa(s) adicionada(s).`);
+  }
+
+  async function handleBulkDelete(tableIds: string[]) {
+    if (!eventId) return;
+    const result = await tableRequest<{ eventId: string; deletedCount: number }>(
+      '/api/tables/delete',
+      'POST',
+      {
+        eventId,
+        tableIds,
+      },
+    );
+    if (selectedTableId && tableIds.includes(selectedTableId)) {
+      setSelectedTableId(null);
+    }
+    await loadMap(eventId, true);
+    notify(`${result.deletedCount} mesa(s) excluída(s).`);
+  }
+
   async function handleEditTable(
     table: TableMapTableDTO,
     input: {
@@ -488,7 +533,7 @@ export default function MesasClient() {
   function handleToggleActive(table: TableMapTableDTO) {
     if (!canManage) return;
     if (table.active && (table.assignments.length > 0 || table.occupancy.assignedPeople > 0)) {
-      notify('A mesa possui reservas atribuídas e não pode ser desativada.', 'error');
+      notify('A mesa possui reservas atribuídas e não pode ser desativada ou excluída.', 'error');
       return;
     }
     setPendingToggleTable(table);
@@ -855,9 +900,9 @@ export default function MesasClient() {
                     <button
                       type="button"
                       className="btn-primary flex items-center gap-2"
-                      onClick={() => setFormState({ mode: 'create' })}
+                      onClick={() => setBulkOpen(true)}
                     >
-                      <Plus size={14} /> Adicionar mesa
+                      <Plus size={14} /> Adicionar mesas
                     </button>
                     <button
                       type="button"
@@ -865,6 +910,15 @@ export default function MesasClient() {
                       onClick={openAutoLayout}
                     >
                       <Sparkles size={14} /> Distribuição automática
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet flex items-center gap-2 text-rose-700"
+                      onClick={() => setDeleteOpen(true)}
+                      disabled={effectiveTables.length === 0}
+                      title="Selecionar e excluir várias mesas desocupadas"
+                    >
+                      <Trash2 size={14} /> Excluir mesas
                     </button>
                   </>
                 )}
@@ -933,9 +987,9 @@ export default function MesasClient() {
                     <button
                       type="button"
                       className="btn-primary flex items-center gap-2"
-                      onClick={() => setFormState({ mode: 'create' })}
+                      onClick={() => setBulkOpen(true)}
                     >
-                      <Plus size={15} /> Adicionar mesa
+                      <Plus size={15} /> Adicionar mesas
                     </button>
                   ) : undefined
                 }
@@ -1011,6 +1065,28 @@ export default function MesasClient() {
               onCheckIn={handleCheckIn}
               onEdit={(table) => setFormState({ mode: 'edit', table })}
               onToggleActive={handleToggleActive}
+            />
+          )}
+
+          {bulkOpen && (
+            <TableBulkDialog
+              nextNumber={nextNumber}
+              existingNumbers={effectiveTables.map((table) => table.tableNumber)}
+              activeTables={activeTables}
+              onClose={() => setBulkOpen(false)}
+              onSubmit={handleBulkCreate}
+              onSwitchToSingle={() => {
+                setBulkOpen(false);
+                setFormState({ mode: 'create' });
+              }}
+            />
+          )}
+
+          {deleteOpen && (
+            <TableDeleteDialog
+              tables={effectiveTables}
+              onClose={() => setDeleteOpen(false)}
+              onConfirm={handleBulkDelete}
             />
           )}
 

@@ -840,6 +840,27 @@ test('mesas: repositório Supabase usa RPC, valida RLS/erros e não expõe PII',
     requestId: 'req-5',
   });
   assert.equal(unassigned.previousTableId, assignmentRow.event_table_id);
+
+  // Exclusão em lote usa RPC dedicada e valida o contador devolvido.
+  const deleteClient = new FakeTablesClient({
+    rpc: async () => ({ ok: true, deletedCount: 2 }),
+  });
+  const deleteRepo = new SupabaseTablesRepository(deleteClient);
+  const deletedCount = await deleteRepo.deleteTables({
+    eventId: NATAL_2026,
+    tableIds: ['bbbbbbbb-0000-4000-8000-000000000010', 'bbbbbbbb-0000-4000-8000-000000000011'],
+    requestId: 'req-delete',
+  });
+  assert.equal(deletedCount, 2);
+  assert.equal(deleteClient.rpcCalls[0]?.fn, 'delete_event_tables');
+  assert.deepEqual(deleteClient.rpcCalls[0]?.args, {
+    p_event_id: NATAL_2026,
+    p_table_ids: [
+      'bbbbbbbb-0000-4000-8000-000000000010',
+      'bbbbbbbb-0000-4000-8000-000000000011',
+    ],
+    p_request_id: 'req-delete',
+  });
 });
 
 test('mesas: lock local do JSON impede ocupar a última vaga em corrida simulada', async () => {
@@ -866,6 +887,183 @@ test('mesas: lock local do JSON impede ocupar a última vaga em corrida simulada
     assert.equal(map.tables.find((item) => item.id === table.id)?.occupancy.assignedPeople, 2);
     assert.equal((await service.listAssignments({ eventId: NATAL_2026 })).length, 1);
   });
+});
+
+test('mesas: criação em lote cria várias mesas por tipo e capacidade em uma chamada', async () => {
+  await withFixture('admin', async ({ service }) => {
+    const tables = [
+      ...Array.from({ length: 17 }, (_, index) => ({
+        tableNumber: index + 1,
+        tableType: 'two' as const,
+        capacity: 2,
+      })),
+      ...Array.from({ length: 15 }, (_, index) => ({
+        tableNumber: index + 18,
+        tableType: 'four' as const,
+        capacity: 4,
+      })),
+      ...Array.from({ length: 2 }, (_, index) => ({
+        tableNumber: index + 33,
+        tableType: 'large' as const,
+        capacity: 8,
+      })),
+    ];
+    const created = await service.createTablesBulk({ eventId: NATAL_2026, tables });
+    assert.equal(created.length, 34);
+    assert.equal(created[0]?.tableNumber, 1);
+    assert.equal(created[16]?.tableType, 'two');
+    assert.equal(created[17]?.tableNumber, 18);
+    assert.equal(created[17]?.tableType, 'four');
+    assert.equal(created[33]?.tableNumber, 34);
+    assert.equal(created[33]?.capacity, 8);
+
+    const map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.equal(map.tables.length, 34);
+    assert.equal(map.summary.totalCapacity, 17 * 2 + 15 * 4 + 2 * 8);
+    assert.equal(map.tables.every((table) => table.active), true);
+  });
+});
+
+test('mesas: criação em lote valida números repetidos, conflitos e permissão', async () => {
+  await withFixture('admin', async ({ service }) => {
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 1, tableType: 'two', capacity: 2 },
+            { tableNumber: 1, tableType: 'four', capacity: 4 },
+          ],
+        }),
+      'INVALID_INPUT',
+    );
+
+    await addTable(service, { tableNumber: 5, tableType: 'four', capacity: 4 });
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 4, tableType: 'two', capacity: 2 },
+            { tableNumber: 5, tableType: 'four', capacity: 4 },
+          ],
+        }),
+      'TABLE_NUMBER_CONFLICT',
+    );
+    // Pré-validação: nenhuma mesa parcial foi criada antes do conflito.
+    const map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.deepEqual(
+      map.tables.map((table) => table.tableNumber),
+      [5],
+    );
+
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [{ tableNumber: 6, tableType: 'large', capacity: 4 }],
+        }),
+      'INVALID_INPUT',
+    );
+
+    await expectTableError(() => service.createTablesBulk({ eventId: NATAL_2026, tables: [] }), 'INVALID_INPUT');
+  });
+
+  await withFixture('operator', async ({ service }) => {
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [{ tableNumber: 1, tableType: 'two', capacity: 2 }],
+        }),
+      'FORBIDDEN',
+    );
+  });
+});
+
+test('mesas: exclusão em lote remove desocupadas, bloqueia ocupadas e exige permissão', async () => {
+  await withFixture('admin', async ({ store, service }) => {
+    const t1 = await addTable(service, { tableNumber: 1, tableType: 'two', capacity: 2 });
+    const t2 = await addTable(service, { tableNumber: 2, tableType: 'four', capacity: 4 });
+    const t3 = await addTable(service, { tableNumber: 3, tableType: 'four', capacity: 4 });
+    const reservation = await makeReservation(store, { guestName: 'Ocupa mesa 2', adults: 2 });
+    await service.assignReservation({ reservationId: reservation.id, tableId: t2.id });
+
+    // Lote com mesa ocupada é rejeitado por inteiro (nada é excluído).
+    await expectTableError(
+      () => service.deleteTables({ eventId: NATAL_2026, tableIds: [t1.id, t2.id] }),
+      'TABLE_HAS_ASSIGNMENTS',
+    );
+    let map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.deepEqual(
+      map.tables.map((table) => table.tableNumber),
+      [1, 2, 3],
+    );
+
+    const result = await service.deleteTables({
+      eventId: NATAL_2026,
+      tableIds: [t1.id, t3.id],
+    });
+    assert.equal(result.eventId, NATAL_2026);
+    assert.equal(result.deletedCount, 2);
+
+    map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.deepEqual(
+      map.tables.map((table) => table.tableNumber),
+      [2],
+    );
+    assert.equal(map.tables[0]?.id, t2.id);
+
+    const snapshot = await store.snapshot();
+    const deletions = snapshot.auditLogs.filter((entry) => entry.action === 'mesa_excluida');
+    assert.equal(deletions.length, 2);
+
+    await expectTableError(
+      () => service.deleteTables({ eventId: NATAL_2026, tableIds: [] }),
+      'INVALID_INPUT',
+    );
+    await expectTableError(
+      () => service.deleteTables({ eventId: NATAL_2026, tableIds: [t2.id, t2.id] }),
+      'INVALID_INPUT',
+    );
+    await expectTableError(
+      () => service.deleteTables({ eventId: NATAL_2026, tableIds: [t2.id] }),
+      'TABLE_HAS_ASSIGNMENTS',
+    );
+  });
+
+  await withFixture('operator', async ({ service }) => {
+    await expectTableError(
+      () =>
+        service.deleteTables({
+          eventId: NATAL_2026,
+          tableIds: ['bbbbbbbb-0000-4000-8000-000000000010'],
+        }),
+      'FORBIDDEN',
+    );
+  });
+});
+
+test('mesas: migration 0015 define exclusão em lote transacional e auditada', async () => {
+  const sql = await fs.readFile(
+    path.resolve('supabase/migrations/0015_bulk_delete_event_tables.sql'),
+    'utf8',
+  );
+  assert.match(sql, /function public\.delete_event_tables\(/i);
+  assert.match(sql, /revoke all on function public\.delete_event_tables\([\s\S]*?\) from public;/i);
+  assert.match(
+    sql,
+    /grant execute on function public\.delete_event_tables\([\s\S]*?\) to authenticated;/i,
+  );
+  assert.match(sql, /pg_advisory_xact_lock\(hashtext\('event_tables\|' \|\|/i);
+  assert.match(sql, /security definer/i);
+  assert.match(sql, /set search_path = public, pg_temp/i);
+  assert.match(sql, /if v_actor_user_id is null or not public\.can_manage_tables\(\)/i);
+  assert.match(sql, /TABLE_HAS_ASSIGNMENTS/);
+  assert.match(sql, /mesa_excluida/);
+  assert.match(sql, /audit_logs/i);
+  assert.match(sql, /'deletedCount'/);
+  assert.match(sql, /v_total > 500/i);
 });
 
 test('mesas: migration 0014 define schema, RLS, RPCs, advisory lock e auditoria', async () => {

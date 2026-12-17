@@ -29,6 +29,7 @@ import type {
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
   CreateTableRepositoryInput,
+  DeleteTablesRepositoryInput,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
   SaveLayoutRepositoryInput,
@@ -285,6 +286,47 @@ export class JsonTablesRepository implements TablesRepository {
       });
       await writeData(data);
       return { ...record };
+    });
+  }
+
+  async deleteTables(input: DeleteTablesRepositoryInput): Promise<number> {
+    if (
+      !Array.isArray(input.tableIds) ||
+      input.tableIds.length === 0 ||
+      input.tableIds.length > 500 ||
+      new Set(input.tableIds).size !== input.tableIds.length
+    ) {
+      throw new TableError('INVALID_INPUT');
+    }
+    return withLock(async () => {
+      const data = (await readData()) as TablesData;
+      this.requireEvent(data, input.eventId);
+      const tables = eventTables(data);
+      const selected: EventTableRecord[] = [];
+      for (const tableId of input.tableIds) {
+        const table = tables.find((entry) => entry.id === tableId);
+        if (!table) throw new TableError('TABLE_NOT_FOUND');
+        if (table.eventId !== input.eventId) throw new TableError('EVENT_MISMATCH');
+        if (this.tableHasAssignments(data, tableId)) {
+          throw new TableError('TABLE_HAS_ASSIGNMENTS');
+        }
+        selected.push(table);
+      }
+      const actor = this.resolveActor(data, input.requestId);
+      const selectedIds = new Set(selected.map((table) => table.id));
+      data.eventTables = tables.filter((table) => !selectedIds.has(table.id));
+      for (const table of selected) {
+        this.pushAudit(data, actor, {
+          entityType: 'event_table',
+          entityId: table.id,
+          action: 'mesa_excluida',
+          beforeState: { ...table },
+          afterState: null,
+          metadata: { eventId: table.eventId, tableNumber: table.tableNumber },
+        });
+      }
+      await writeData(data);
+      return selected.length;
     });
   }
 

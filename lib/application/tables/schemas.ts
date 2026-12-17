@@ -81,6 +81,50 @@ export const createTableInputSchema = z
   .strict()
   .refine(capacityMatchesType, capacityRefine);
 
+export const MAX_BULK_CREATE_TABLES = 200;
+
+const createTableItemSchema = z
+  .object({
+    tableNumber: tableNumberSchema,
+    tableType: tableTypeSchema,
+    capacity: capacitySchema,
+    positionX: positionSchema.optional().default(0.5),
+    positionY: positionSchema.optional().default(0.5),
+    rotation: rotationSchema.optional().default(0),
+  })
+  .strict()
+  .refine(capacityMatchesType, capacityRefine);
+
+export const createTablesBulkInputSchema = z
+  .object({
+    eventId: uuidSchema,
+    tables: z
+      .array(createTableItemSchema)
+      .min(1)
+      .max(MAX_BULK_CREATE_TABLES),
+    requestId: requestIdSchema,
+  })
+  .strict()
+  .refine(
+    (value) => new Set(value.tables.map((item) => item.tableNumber)).size === value.tables.length,
+    {
+      message: 'Os números de mesa não podem se repetir.',
+      path: ['tables'],
+    },
+  );
+
+export const deleteTablesInputSchema = z
+  .object({
+    eventId: uuidSchema,
+    tableIds: z.array(uuidSchema).min(1).max(500),
+    requestId: requestIdSchema,
+  })
+  .strict()
+  .refine((value) => new Set(value.tableIds).size === value.tableIds.length, {
+    message: 'Cada mesa pode aparecer apenas uma vez na exclusão.',
+    path: ['tableIds'],
+  });
+
 export const updateTableInputSchema = z
   .object({
     eventId: uuidSchema,

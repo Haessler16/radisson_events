@@ -212,6 +212,7 @@ export function TableDrawer({
 
   return (
     <Drawer
+      nonModal
       title={`Mesa ${table.tableNumber}`}
       eyebrow="DETALHES DA MESA"
       subtitle={eventLabel ? `${TABLE_TYPE_LABELS[table.tableType]} · ${eventLabel}` : TABLE_TYPE_LABELS[table.tableType]}

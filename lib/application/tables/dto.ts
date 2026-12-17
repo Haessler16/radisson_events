@@ -96,3 +96,14 @@ export type TableMutationCountDTO = {
   eventId: string;
   updatedCount: number;
 };
+
+export type TableBulkCreateResultDTO = {
+  eventId: string;
+  tables: TableDTO[];
+  createdCount: number;
+};
+
+export type TableDeleteResultDTO = {
+  eventId: string;
+  deletedCount: number;
+};

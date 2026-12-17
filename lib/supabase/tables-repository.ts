@@ -22,6 +22,7 @@ import type {
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
   CreateTableRepositoryInput,
+  DeleteTablesRepositoryInput,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
   SaveLayoutRepositoryInput,
@@ -262,6 +263,15 @@ export class SupabaseTablesRepository implements TablesRepository {
     return this.assertEvent(this.parseTableResult(result), input.eventId);
   }
 
+  async deleteTables(input: DeleteTablesRepositoryInput): Promise<number> {
+    const result = await this.callRpc('delete_event_tables', {
+      p_event_id: input.eventId,
+      p_table_ids: input.tableIds,
+      p_request_id: input.requestId,
+    });
+    return this.parseDeletedCount(result);
+  }
+
   async updateTable(input: UpdateTableRepositoryInput): Promise<EventTableRecord> {
     const result = await this.callRpc('update_event_table', {
       p_event_id: input.eventId,
@@ -355,6 +365,13 @@ export class SupabaseTablesRepository implements TablesRepository {
 
   private parseCount(result: Record<string, unknown>): number {
     const value = typeof result.updatedCount === 'number' ? result.updatedCount : Number(result.updatedCount);
+    if (!Number.isInteger(value) || value < 0) throw new TableError('UPSTREAM_UNAVAILABLE');
+    return value;
+  }
+
+  private parseDeletedCount(result: Record<string, unknown>): number {
+    const value =
+      typeof result.deletedCount === 'number' ? result.deletedCount : Number(result.deletedCount);
     if (!Number.isInteger(value) || value < 0) throw new TableError('UPSTREAM_UNAVAILABLE');
     return value;
   }

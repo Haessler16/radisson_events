@@ -12,6 +12,8 @@ import {
   assignReservationInputSchema,
   checkInReservationInputSchema,
   createTableInputSchema,
+  createTablesBulkInputSchema,
+  deleteTablesInputSchema,
   saveLayoutInputSchema,
   unassignReservationInputSchema,
 } from '../../application/tables/schemas.ts';
@@ -118,6 +120,45 @@ export async function createTableRoute(request: Request): Promise<Response> {
         requestId: context.requestId,
       });
       return json({ table }, { status: 201 });
+    },
+  );
+}
+
+export async function createTablesBulkRoute(request: Request): Promise<Response> {
+  return handleTablesRoute(
+    request,
+    tablesManageOptions('tables:bulk-create', 30),
+    async (context) => {
+      const payload = await readJson(request, createTablesBulkInputSchema);
+      const service = await serviceFor(context, request);
+      const tables: TableDTO[] = await service.createTablesBulk({
+        ...payload,
+        requestId: context.requestId,
+      });
+      return json(
+        {
+          eventId: payload.eventId,
+          tables,
+          createdCount: tables.length,
+        },
+        { status: 201 },
+      );
+    },
+  );
+}
+
+export async function deleteTablesRoute(request: Request): Promise<Response> {
+  return handleTablesRoute(
+    request,
+    tablesManageOptions('tables:delete', 60),
+    async (context) => {
+      const payload = await readJson(request, deleteTablesInputSchema);
+      const service = await serviceFor(context, request);
+      const result = await service.deleteTables({
+        ...payload,
+        requestId: context.requestId,
+      });
+      return json(result);
     },
   );
 }

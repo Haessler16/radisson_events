@@ -13,6 +13,7 @@ export function Drawer({
   children,
   footer,
   labelledBy = 'drawer-title',
+  nonModal = false,
 }: {
   title: ReactNode;
   eyebrow: string;
@@ -21,6 +22,11 @@ export function Drawer({
   children: ReactNode;
   footer?: ReactNode;
   labelledBy?: string;
+  /**
+   * Painel flutuante sem backdrop: não escurece, não aplica blur e não
+   * intercepta cliques no restante da página (ex.: mapa de mesas).
+   */
+  nonModal?: boolean;
 }) {
   const panelRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
@@ -36,23 +42,25 @@ export function Drawer({
     };
     window.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!nonModal) document.body.style.overflow = 'hidden';
     const focusable = panelRef.current?.querySelector<HTMLElement>(
       'button:not(:disabled), input:not([type="hidden"]), select, textarea',
     );
     focusable?.focus();
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
+      if (!nonModal) document.body.style.overflow = previousOverflow;
     };
-  }, []);
+  }, [nonModal]);
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 modal-backdrop flex justify-end"
+      className={`fixed inset-0 z-50 flex justify-end ${
+        nonModal ? 'pointer-events-none' : 'modal-backdrop'
+      }`}
       {...fade}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (!nonModal && event.target === event.currentTarget) onClose();
       }}
     >
       <motion.aside
@@ -62,9 +70,9 @@ export function Drawer({
         exit={{ x: reduced ? 0 : 20, opacity: 0 }}
         transition={{ duration: reduced ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
         role="dialog"
-        aria-modal="true"
+        aria-modal={nonModal ? undefined : 'true'}
         aria-labelledby={labelledBy}
-        className="flex h-full w-full flex-col border-l border-line bg-surface shadow-2xl sm:max-w-[460px]"
+        className={`pointer-events-auto flex h-full w-full flex-col border-l border-line bg-surface shadow-2xl sm:max-w-[460px]`}
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-line bg-surface p-4 md:p-5">
           <div className="min-w-0">

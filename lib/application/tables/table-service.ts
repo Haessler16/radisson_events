@@ -24,6 +24,7 @@ import type {
   CheckInReservationResultDTO,
   TableAssignmentDTO,
   TableDTO,
+  TableDeleteResultDTO,
   TableMapDTO,
   TableMutationCountDTO,
   TableReservationDTO,
@@ -35,6 +36,8 @@ import {
   assignReservationInputSchema,
   checkInReservationInputSchema,
   createTableInputSchema,
+  createTablesBulkInputSchema,
+  deleteTablesInputSchema,
   getReservationAssignmentInputSchema,
   getTableMapInputSchema,
   listAssignmentsInputSchema,
@@ -215,6 +218,48 @@ export class TableService {
       requestId: resolveRequestId(parsed.requestId),
     });
     return toTableDTO(table, []);
+  }
+
+  async createTablesBulk(input: unknown): Promise<TableDTO[]> {
+    assertCanManageTables(this.principal);
+    const parsed = parseInput(createTablesBulkInputSchema, input);
+    const existing = await this.repository.listTables({
+      eventId: parsed.eventId,
+      includeInactive: true,
+    });
+    const existingNumbers = new Set(existing.map((table) => table.tableNumber));
+    for (const item of parsed.tables) {
+      if (existingNumbers.has(item.tableNumber)) {
+        throw new TableError('TABLE_NUMBER_CONFLICT');
+      }
+    }
+    const requestId = resolveRequestId(parsed.requestId);
+    const created: EventTableRecord[] = [];
+    for (const item of parsed.tables) {
+      const table = await this.repository.createTable({
+        eventId: parsed.eventId,
+        tableNumber: item.tableNumber,
+        tableType: item.tableType,
+        capacity: item.capacity,
+        positionX: item.positionX,
+        positionY: item.positionY,
+        rotation: item.rotation,
+        requestId,
+      });
+      created.push(table);
+    }
+    return created.map((table) => toTableDTO(table, []));
+  }
+
+  async deleteTables(input: unknown): Promise<TableDeleteResultDTO> {
+    assertCanManageTables(this.principal);
+    const parsed = parseInput(deleteTablesInputSchema, input);
+    const deletedCount = await this.repository.deleteTables({
+      eventId: parsed.eventId,
+      tableIds: parsed.tableIds,
+      requestId: resolveRequestId(parsed.requestId),
+    });
+    return { eventId: parsed.eventId, deletedCount };
   }
 
   async updateTable(input: unknown): Promise<TableDTO> {

@@ -18,6 +18,8 @@ export {
   assignReservationInputSchema,
   checkInReservationInputSchema,
   createTableInputSchema,
+  createTablesBulkInputSchema,
+  deleteTablesInputSchema,
   getReservationAssignmentInputSchema,
   getTableMapInputSchema,
   listAssignmentsInputSchema,

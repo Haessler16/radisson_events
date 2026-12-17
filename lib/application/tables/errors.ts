@@ -36,7 +36,7 @@ const SAFE_MESSAGES: Record<TableErrorCode, string> = {
   EVENT_NOT_FOUND: 'Edição não encontrada.',
   TABLE_NUMBER_CONFLICT: 'Já existe uma mesa com este número nesta edição.',
   TABLE_CAPACITY_BELOW_OCCUPANCY: 'A nova capacidade é menor que a ocupação atual da mesa.',
-  TABLE_HAS_ASSIGNMENTS: 'A mesa possui reservas atribuídas e não pode ser desativada.',
+  TABLE_HAS_ASSIGNMENTS: 'A mesa possui reservas atribuídas e não pode ser desativada ou excluída.',
   RESERVATION_NOT_ASSIGNED: 'Reserva não está atribuída a uma mesa.',
   UPSTREAM_UNAVAILABLE: 'Banco de dados temporariamente indisponível.',
 };
