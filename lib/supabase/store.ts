@@ -150,6 +150,33 @@ function assertEventAcceptsImport(event: { status?: EventRecord['status'] }, his
   if (reason) throw new AppError(reason, 422);
 }
 
+/**
+ * Traduz erros do gatilho PostgreSQL que protege a capacidade de mesas ao
+ * alterar uma reserva já atribuída. O cliente recebe um erro de domínio claro,
+ * sem mensagens internas do banco.
+ */
+function mapReservationTableCapacityError(error: unknown): never {
+  if (error instanceof AppError) {
+    const details = error.details as
+      | { postgresCode?: string | null; postgresMessage?: string | null }
+      | undefined;
+    const message = details?.postgresMessage;
+    if (message === 'TABLE_CAPACITY_EXCEEDED') {
+      throw new AppError('A capacidade da mesa foi excedida.', 409);
+    }
+    if (message === 'TABLE_ASSIGNMENT_EVENT_MISMATCH') {
+      throw new AppError(
+        'Não é possível alterar a edição de uma reserva com mesa atribuída.',
+        409,
+      );
+    }
+    if (message === 'EVENT_MISMATCH') {
+      throw new AppError('A reserva e a mesa pertencem a edições diferentes.', 409);
+    }
+  }
+  throw error;
+}
+
 export class SupabaseStore implements DataStore {
   readonly kind = 'supabase' as const;
   private readonly rest: SupabaseRest;
@@ -454,7 +481,11 @@ export class SupabaseStore implements DataStore {
       statusOverrideReason: input.statusOverrideReason?.trim() || null,
       updatedAt: new Date().toISOString(),
     };
-    await this.rest.update('reservations', `id=${eq(id)}`, reservationToRow(updated));
+    try {
+      await this.rest.update('reservations', `id=${eq(id)}`, reservationToRow(updated));
+    } catch (error) {
+      mapReservationTableCapacityError(error);
+    }
     await this.audit(
       makeAudit({
         entityType: 'reservation',
@@ -508,7 +539,11 @@ export class SupabaseStore implements DataStore {
             : null,
       updatedAt: new Date().toISOString(),
     };
-    await this.rest.update('reservations', `id=${eq(id)}`, reservationToRow(updated));
+    try {
+      await this.rest.update('reservations', `id=${eq(id)}`, reservationToRow(updated));
+    } catch (error) {
+      mapReservationTableCapacityError(error);
+    }
     await this.audit(
       makeAudit({
         entityType: 'reservation',

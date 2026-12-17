@@ -88,12 +88,28 @@ export class SupabaseRest {
           path: path.split('?')[0],
         });
       }
+      // PostgREST devolve o erro original em JSON. Guardamos apenas código e
+      // mensagem em `details` não públicos para que o store possa mapear erros
+      // de domínio (ex.: capacidade) sem expor detalhes internos ao cliente.
+      let postgresDetails: unknown;
+      try {
+        const parsed = JSON.parse(text) as { code?: unknown; message?: unknown };
+        if (parsed && typeof parsed === 'object') {
+          postgresDetails = {
+            postgresCode: typeof parsed.code === 'string' ? parsed.code : null,
+            postgresMessage: typeof parsed.message === 'string' ? parsed.message : null,
+          };
+        }
+      } catch {
+        postgresDetails = undefined;
+      }
       const forbidden = response.status === 401 || response.status === 403;
       throw new AppError(
         forbidden
           ? 'Operação não permitida pelos controles de acesso.'
           : 'Falha ao acessar o banco de dados.',
         response.status,
+        postgresDetails,
       );
     }
     const contentRange = response.headers.get('content-range');

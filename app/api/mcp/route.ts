@@ -18,11 +18,11 @@ import {
   localhostAllowedOrigins,
   originValidationResponse,
 } from '@modelcontextprotocol/server';
-import { getAllowedOrigins, isProduction } from '@/lib/security/config';
-import { enforceRateLimit, rateLimitIdentifier } from '@/lib/security/rate-limit';
-import { RateLimitError } from '@/lib/security/errors';
-import { authenticateMcpRequest } from '@/lib/mcp/auth';
-import { createEventMcpServer } from '@/lib/mcp/server';
+import { getAllowedOrigins, isProduction } from '../../../lib/security/config';
+import { enforceRateLimit, rateLimitIdentifier } from '../../../lib/security/rate-limit';
+import { RateLimitError } from '../../../lib/security/errors';
+import { authenticateMcpRequest } from '../../../lib/mcp/auth';
+import { createEventMcpServer } from '../../../lib/mcp/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

@@ -946,6 +946,11 @@ test('mesas: migration 0014 define schema, RLS, RPCs, advisory lock e auditoria'
   assert.match(sql, /set constraints event_tables_event_number_unique deferred/i);
   assert.match(sql, /TABLE_CAPACITY_BELOW_OCCUPANCY/i);
   assert.match(sql, /TABLE_HAS_ASSIGNMENTS/i);
+
+  // Gatilho de capacidade ao alterar reserva já atribuída.
+  assert.match(sql, /reservations_guard_update_table_assignment/i);
+  assert.match(sql, /TABLE_ASSIGNMENT_EVENT_MISMATCH/i);
+  assert.match(sql, /before update on public\.reservations/i);
 });
 
 test('mesas: erros de domínio têm códigos e mensagens seguras', () => {

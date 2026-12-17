@@ -236,6 +236,92 @@ create trigger table_assignments_guard_active_table
   for each row execute function public.table_assignments_guard_active_table();
 
 -- ---------------------------------------------------------------------------
+-- 3b. Guarda de capacidade ao alterar uma reserva já atribuída
+-- ---------------------------------------------------------------------------
+create or replace function public.reservations_guard_update_table_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_assignment public.table_assignments%rowtype;
+  v_table public.event_tables%rowtype;
+  v_guests integer;
+  v_occupancy integer;
+  v_was_active boolean;
+  v_is_active boolean;
+begin
+  -- Sem atribuição ativa: a reserva segue o fluxo normal.
+  select * into v_assignment
+  from public.table_assignments
+  where reservation_id = old.id;
+
+  if not found then
+    return new;
+  end if;
+
+  -- Uma reserva atribuída não pode mudar de edição.
+  if new.event_id is distinct from old.event_id then
+    raise exception 'TABLE_ASSIGNMENT_EVENT_MISMATCH' using errcode = '23514';
+  end if;
+
+  -- Serialização compartilhada com as RPCs de mesas.
+  perform pg_advisory_xact_lock(hashtext('event_tables|' || old.event_id::text));
+
+  -- Releitura sob lock: a atribuição pode ter mudado concorrentemente.
+  select * into v_assignment
+  from public.table_assignments
+  where reservation_id = old.id
+  for update;
+
+  if not found then
+    return new;
+  end if;
+
+  if v_assignment.event_id is distinct from new.event_id then
+    raise exception 'TABLE_ASSIGNMENT_EVENT_MISMATCH' using errcode = '23514';
+  end if;
+
+  select * into v_table
+  from public.event_tables
+  where id = v_assignment.event_table_id
+  for update;
+
+  if not found then
+    raise exception 'TABLE_NOT_FOUND' using errcode = '23503';
+  end if;
+
+  if v_table.event_id is distinct from new.event_id then
+    raise exception 'EVENT_MISMATCH' using errcode = '23514';
+  end if;
+
+  v_guests := new.adults_count + new.children_count + new.courtesy_count;
+  v_was_active := old.canceled_at is null and old.waitlist = false;
+  v_is_active := new.canceled_at is null and new.waitlist = false;
+
+  -- Apenas reservas ativas ocupam lugares. A reativação revalida a capacidade.
+  if v_is_active then
+    v_occupancy := public.table_assigned_people(v_table.id, old.id);
+    if v_occupancy + v_guests > v_table.capacity then
+      raise exception 'TABLE_CAPACITY_EXCEEDED' using errcode = '23514';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke all on function public.reservations_guard_update_table_assignment() from public;
+revoke all on function public.reservations_guard_update_table_assignment() from anon;
+revoke all on function public.reservations_guard_update_table_assignment() from authenticated;
+
+drop trigger if exists reservations_guard_update_table_assignment on public.reservations;
+create trigger reservations_guard_update_table_assignment
+  before update on public.reservations
+  for each row execute function public.reservations_guard_update_table_assignment();
+
+-- ---------------------------------------------------------------------------
 -- 4. RLS e grants
 -- ---------------------------------------------------------------------------
 alter table public.event_tables enable row level security;
