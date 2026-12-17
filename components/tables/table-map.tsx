@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Loader2, Maximize2, Minus, Plus } from 'lucide-react';
+import { Loader2, Maximize2, Minus, Move, Plus } from 'lucide-react';
 import type { TableMapTableDTO } from '@/lib/application/tables/dto';
 import type { TableType } from '@/lib/domain/tables';
 import {
@@ -12,6 +12,12 @@ import {
 } from '@/lib/ui/table-view-model';
 import type { TableLayoutPosition } from '@/lib/ui/table-layout-state';
 import { TABLE_STATUS_STYLES, TableStatusBadge } from './table-status';
+
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 1.75;
+const ZOOM_STEP = 0.25;
+const MOUSE_DRAG_THRESHOLD = 6;
+const TOUCH_DRAG_THRESHOLD = 10;
 
 function tableShapeClass(tableType: TableType): string {
   if (tableType === 'two') return 'h-14 w-14 rounded-full';
@@ -24,6 +30,7 @@ type DragState = {
   pointerId: number;
   startX: number;
   startY: number;
+  threshold: number;
   moved: boolean;
   positionX: number;
   positionY: number;
@@ -63,16 +70,19 @@ export function TableMap({
   ) {
     if (!canManage || !onMoveTable) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    justDraggedRef.current = false;
     dragRef.current = {
       tableId: table.id,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      threshold: event.pointerType === 'mouse' ? MOUSE_DRAG_THRESHOLD : TOUCH_DRAG_THRESHOLD,
       moved: false,
       positionX: table.positionX,
       positionY: table.positionY,
     };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    // Pointer capture é adiado até o limiar de arraste: um toque normal
+    // continua gerando click/seleção sem capturar o ponteiro.
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLButtonElement>) {
@@ -80,8 +90,16 @@ export function TableMap({
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-    drag.moved = true;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < drag.threshold) return;
+      drag.moved = true;
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Alguns navegadores podem recusar a captura; o arraste segue pelos
+        // eventos enquanto o ponteiro permanecer sobre o botão.
+      }
+    }
     if (!plotRef.current) return;
     const rect = plotRef.current.getBoundingClientRect();
     const next = pointerToNormalizedPosition(event.clientX, event.clientY, rect);
@@ -98,23 +116,26 @@ export function TableMap({
   ) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
     dragRef.current = null;
     setPreview(null);
     setDraggingId(null);
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Captura já liberada pelo navegador.
+      }
+    }
     if (drag.moved && onMoveTable) {
       justDraggedRef.current = true;
+      // Persiste somente a posição final do arraste, nunca os intermediários.
       void onMoveTable({
         tableId: table.id,
         positionX: drag.positionX,
         positionY: drag.positionY,
         rotation: table.rotation,
       });
-      return;
     }
-    onSelect(table.id);
   }
 
   function handlePointerCancel() {
@@ -133,14 +154,93 @@ export function TableMap({
 
   return (
     <div className="relative">
-      <div className="relative overflow-auto rounded-2xl border border-line bg-canvas/60">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {saving ? (
+            <span
+              className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-muted shadow-sm"
+              role="status"
+              aria-live="polite"
+            >
+              <Loader2 size={12} className="animate-spin" /> Salvando layout...
+            </span>
+          ) : layoutError ? (
+            <span
+              className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 shadow-sm"
+              role="alert"
+            >
+              Falha ao salvar o layout
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-[11px] text-muted">
+              <Move size={13} aria-hidden />
+              {canManage
+                ? 'Arraste as mesas para mover · toque para abrir os detalhes'
+                : 'Toque em uma mesa para ver os detalhes'}
+            </span>
+          )}
+        </div>
+
+        <div
+          className="flex items-center gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm"
+          role="group"
+          aria-label="Zoom do mapa"
+        >
+          <button
+            type="button"
+            className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
+            onClick={() =>
+              setZoom((value) =>
+                Math.max(ZOOM_MIN, Number((value - ZOOM_STEP).toFixed(2))),
+              )
+            }
+            aria-label="Diminuir zoom do mapa"
+            title="Diminuir zoom"
+            disabled={zoom <= ZOOM_MIN}
+          >
+            <Minus size={15} aria-hidden />
+          </button>
+          <span
+            className="min-w-11 text-center text-[11px] font-semibold text-muted"
+            aria-live="polite"
+          >
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
+            onClick={() =>
+              setZoom((value) =>
+                Math.min(ZOOM_MAX, Number((value + ZOOM_STEP).toFixed(2))),
+              )
+            }
+            aria-label="Aumentar zoom do mapa"
+            title="Aumentar zoom"
+            disabled={zoom >= ZOOM_MAX}
+          >
+            <Plus size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
+            onClick={() => setZoom(1)}
+            aria-label="Restaurar zoom do mapa"
+            title="Restaurar zoom"
+            disabled={zoom === ZOOM_MIN}
+          >
+            <Maximize2 size={14} aria-hidden />
+          </button>
+        </div>
+      </div>
+
+      <div className="relative h-[clamp(280px,50vh,500px)] overflow-auto rounded-2xl border border-line bg-canvas/60">
         <div
           className="relative"
-          style={{ width: `${zoom * 100}%`, height: `${Math.round(460 * zoom)}px`, minWidth: 520 }}
+          style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%` }}
         >
           <div
             ref={plotRef}
-            className="absolute inset-5 rounded-2xl border border-dashed border-line-strong bg-surface-soft sm:inset-7"
+            className="absolute inset-4 rounded-2xl border border-dashed border-line-strong bg-surface-soft sm:inset-7"
             aria-label="Mapa do salão"
           >
             {tables.map((table) => {
@@ -169,17 +269,26 @@ export function TableMap({
                     onPointerMove={handlePointerMove}
                     onPointerUp={(event) => handlePointerUp(event, table)}
                     onPointerCancel={handlePointerCancel}
+                    onLostPointerCapture={handlePointerCancel}
                     aria-pressed={selected}
                     aria-label={`Mesa ${table.tableNumber}, ${table.occupancy.assignedPeople} de ${table.capacity} lugares ocupados, ${TABLE_STATUS_LABELS[table.occupancy.status]}.${
-                      canManage ? ' Pressione Enter para abrir os detalhes e usar os controles de movimento.' : ''
+                      canManage
+                        ? ' Pressione Enter para abrir os detalhes e usar os controles de movimento.'
+                        : ''
                     }`}
                     title={`Mesa ${table.tableNumber} · ${TABLE_TYPE_LABELS[table.tableType]} · ${table.occupancy.assignedPeople}/${table.capacity} · ${TABLE_STATUS_LABELS[table.occupancy.status]}${
                       canManage ? ' · Arraste para mover' : ''
                     }`}
                     className={`relative flex flex-col items-center justify-center gap-0.5 border-2 bg-surface shadow-sm transition-[box-shadow,border-color,filter] hover:shadow-md focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 ${
                       tableShapeClass(table.tableType)
-                    } ${style.border} ${selected ? 'ring-2 ring-gold ring-offset-2 ring-offset-surface' : ''} ${
-                      canManage ? 'touch-none select-none cursor-grab active:cursor-grabbing' : ''
+                    } ${style.border} ${
+                      selected
+                        ? 'ring-2 ring-gold ring-offset-2 ring-offset-surface'
+                        : ''
+                    } ${
+                      canManage
+                        ? 'touch-none select-none cursor-grab active:cursor-grabbing'
+                        : ''
                     }`}
                     style={{
                       transform: table.rotation ? `rotate(${table.rotation}deg)` : undefined,
@@ -195,7 +304,7 @@ export function TableMap({
                     <Icon size={12} className={`mt-0.5 ${style.text}`} aria-hidden />
                   </button>
                   <span
-                    className={`pointer-events-none absolute left-1/2 top-full mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-full bg-surface px-1.5 py-0.5 text-[9px] font-semibold ${style.text} shadow-sm`}
+                    className={`pointer-events-none absolute left-1/2 top-full mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${style.text} shadow-sm`}
                     aria-hidden
                   >
                     {TABLE_STATUS_LABELS[table.occupancy.status]}
@@ -212,65 +321,14 @@ export function TableMap({
         </div>
       </div>
 
-      <div className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm">
-        <button
-          type="button"
-          className="btn-quiet !p-2"
-          onClick={() => setZoom((value) => Math.max(1, Number((value - 0.25).toFixed(2))))}
-          aria-label="Diminuir zoom do mapa"
-          title="Diminuir zoom"
-          disabled={zoom <= 1}
-        >
-          <Minus size={14} />
-        </button>
-        <span className="w-9 text-center text-[10px] font-semibold text-muted" aria-live="polite">
-          {Math.round(zoom * 100)}%
-        </span>
-        <button
-          type="button"
-          className="btn-quiet !p-2"
-          onClick={() => setZoom((value) => Math.min(1.75, Number((value + 0.25).toFixed(2))))}
-          aria-label="Aumentar zoom do mapa"
-          title="Aumentar zoom"
-          disabled={zoom >= 1.75}
-        >
-          <Plus size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn-quiet !p-2"
-          onClick={() => setZoom(1)}
-          aria-label="Restaurar zoom do mapa"
-          title="Restaurar zoom"
-          disabled={zoom === 1}
-        >
-          <Maximize2 size={14} />
-        </button>
-      </div>
-
-      <div className="pointer-events-none absolute left-3 top-3 z-10 flex flex-col items-start gap-1">
-        {saving && (
-          <span
-            className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[10px] font-semibold text-muted shadow-sm"
-            role="status"
-            aria-live="polite"
-          >
-            <Loader2 size={12} className="animate-spin" /> Salvando layout...
-          </span>
-        )}
-        {layoutError && !saving && (
-          <span className="pointer-events-auto rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[10px] font-semibold text-rose-700 shadow-sm">
-            Falha ao salvar o layout
-          </span>
-        )}
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <span>Legenda:</span>
         {(['available', 'partial', 'full'] as const).map((status) => (
           <TableStatusBadge key={status} status={status} />
         ))}
-        <span className="text-faint">Arraste para mover · use o painel para rotação e ajustes.</span>
+        <span className="text-faint">
+          Arraste para mover · use o painel para rotação e ajustes.
+        </span>
       </div>
     </div>
   );

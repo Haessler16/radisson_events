@@ -114,7 +114,7 @@ function ReservationCard({
         <div className="mt-3 flex flex-wrap gap-1.5">
           <button
             type="button"
-            className="btn-quiet !py-2 text-[11px] flex items-center gap-1.5"
+            className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
             onClick={() => onMove(assignment)}
             disabled={!reservation.assignable || busy}
             title={
@@ -128,7 +128,7 @@ function ReservationCard({
           {!assignment.checkedInAt && (
             <button
               type="button"
-              className="btn-quiet !py-2 text-[11px] flex items-center gap-1.5"
+              className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
               onClick={() => void handleCheckIn()}
               disabled={busy || !reservation.assignable}
               title={
@@ -147,7 +147,7 @@ function ReservationCard({
           )}
           <button
             type="button"
-            className="btn-quiet !py-2 text-[11px] flex items-center gap-1.5 text-rose-700"
+            className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs text-rose-700"
             onClick={() => onUnassign(assignment)}
             disabled={busy}
           >
@@ -213,19 +213,20 @@ export function TableDrawer({
   return (
     <Drawer
       nonModal
+      mobileSheet
       title={`Mesa ${table.tableNumber}`}
       eyebrow="DETALHES DA MESA"
       subtitle={eventLabel ? `${TABLE_TYPE_LABELS[table.tableType]} · ${eventLabel}` : TABLE_TYPE_LABELS[table.tableType]}
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn-quiet" onClick={onClose}>
+          <button type="button" className="btn-quiet min-h-11" onClick={onClose}>
             Fechar
           </button>
           {canManage && (
             <button
               type="button"
-              className="btn-primary flex items-center gap-2"
+              className="btn-primary flex min-h-11 items-center gap-2"
               onClick={() => onAssign(table)}
               disabled={!table.active || table.occupancy.availableSeats <= 0}
               title={
@@ -283,14 +284,14 @@ export function TableDrawer({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  className="btn-quiet !py-2 text-xs flex items-center gap-1.5"
+                  className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
                   onClick={() => onEdit(table)}
                 >
                   <Pencil size={13} /> Editar mesa
                 </button>
                 <button
                   type="button"
-                  className={`btn-quiet !py-2 text-xs flex items-center gap-1.5 ${
+                  className={`btn-quiet flex min-h-11 items-center gap-1.5 text-xs ${
                     table.active && !occupied ? 'text-rose-700' : ''
                   }`}
                   onClick={() => onToggleActive(table)}
@@ -326,43 +327,43 @@ export function TableDrawer({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    className="btn-quiet !p-2"
+                    className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                     onClick={() => move(-0.03, 0)}
                     disabled={savingLayout}
                     aria-label="Mover mesa para a esquerda"
                     title="Mover para a esquerda"
                   >
-                    <ArrowLeft size={14} />
+                    <ArrowLeft size={15} aria-hidden />
                   </button>
                   <button
                     type="button"
-                    className="btn-quiet !p-2"
+                    className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                     onClick={() => move(0, -0.03)}
                     disabled={savingLayout}
                     aria-label="Mover mesa para cima"
                     title="Mover para cima"
                   >
-                    <ArrowUp size={14} />
+                    <ArrowUp size={15} aria-hidden />
                   </button>
                   <button
                     type="button"
-                    className="btn-quiet !p-2"
+                    className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                     onClick={() => move(0, 0.03)}
                     disabled={savingLayout}
                     aria-label="Mover mesa para baixo"
                     title="Mover para baixo"
                   >
-                    <ArrowDown size={14} />
+                    <ArrowDown size={15} aria-hidden />
                   </button>
                   <button
                     type="button"
-                    className="btn-quiet !p-2"
+                    className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                     onClick={() => move(0.03, 0)}
                     disabled={savingLayout}
                     aria-label="Mover mesa para a direita"
                     title="Mover para a direita"
                   >
-                    <ArrowRight size={14} />
+                    <ArrowRight size={15} aria-hidden />
                   </button>
                 </div>
               </div>
@@ -370,26 +371,26 @@ export function TableDrawer({
                 <span className="text-[11px] text-muted">Rotação</span>
                 <button
                   type="button"
-                  className="btn-quiet !p-2"
+                  className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                   onClick={() => rotate(-15)}
                   disabled={savingLayout}
                   aria-label="Girar mesa 15 graus à esquerda"
                   title="Girar 15° à esquerda"
                 >
-                  <RotateCcw size={14} />
+                  <RotateCcw size={15} aria-hidden />
                 </button>
                 <span className="min-w-[42px] text-center text-xs font-semibold">
                   {table.rotation}°
                 </span>
                 <button
                   type="button"
-                  className="btn-quiet !p-2"
+                  className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                   onClick={() => rotate(15)}
                   disabled={savingLayout}
                   aria-label="Girar mesa 15 graus à direita"
                   title="Girar 15° à direita"
                 >
-                  <RotateCw size={14} />
+                  <RotateCw size={15} aria-hidden />
                 </button>
                 {savingLayout && (
                   <span className="flex items-center gap-1 text-[10px] text-muted" role="status">

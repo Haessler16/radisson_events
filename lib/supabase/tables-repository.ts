@@ -22,6 +22,7 @@ import type {
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
   CreateTableRepositoryInput,
+  CreateTablesBulkRepositoryInput,
   DeleteTablesRepositoryInput,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
@@ -263,6 +264,15 @@ export class SupabaseTablesRepository implements TablesRepository {
     return this.assertEvent(this.parseTableResult(result), input.eventId);
   }
 
+  async createTablesBulk(input: CreateTablesBulkRepositoryInput): Promise<EventTableRecord[]> {
+    const result = await this.callRpc('create_event_tables_bulk', {
+      p_event_id: input.eventId,
+      p_tables: input.tables,
+      p_request_id: input.requestId,
+    });
+    return this.parseTablesResult(result, input.eventId);
+  }
+
   async deleteTables(input: DeleteTablesRepositoryInput): Promise<number> {
     const result = await this.callRpc('delete_event_tables', {
       p_event_id: input.eventId,
@@ -367,6 +377,31 @@ export class SupabaseTablesRepository implements TablesRepository {
     const value = typeof result.updatedCount === 'number' ? result.updatedCount : Number(result.updatedCount);
     if (!Number.isInteger(value) || value < 0) throw new TableError('UPSTREAM_UNAVAILABLE');
     return value;
+  }
+
+  private parseTablesResult(
+    result: Record<string, unknown>,
+    eventId: string,
+  ): EventTableRecord[] {
+    if (!Array.isArray(result.tables)) throw new TableError('UPSTREAM_UNAVAILABLE');
+    const tables = result.tables.map((row) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new TableError('UPSTREAM_UNAVAILABLE');
+      }
+      return this.assertEvent(toEventTable(row as Row), eventId);
+    });
+    const createdValue =
+      typeof result.createdCount === 'number'
+        ? result.createdCount
+        : Number(result.createdCount);
+    if (
+      !Number.isInteger(createdValue) ||
+      createdValue < 0 ||
+      createdValue !== tables.length
+    ) {
+      throw new TableError('UPSTREAM_UNAVAILABLE');
+    }
+    return tables;
   }
 
   private parseDeletedCount(result: Record<string, unknown>): number {

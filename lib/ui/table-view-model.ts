@@ -13,6 +13,7 @@ import type {
   TableReservationDTO,
 } from '../application/tables/dto.ts';
 import {
+  MAX_TABLE_NUMBER,
   deriveTableOccupancy,
   isReservationAssignable,
   reservationPeople,
@@ -53,6 +54,203 @@ export const TABLE_TYPE_FILTER_OPTIONS: { value: TableTypeFilter; label: string 
   { value: 'four', label: '4 lugares' },
   { value: 'large', label: 'Grandes' },
 ];
+
+export const MAX_BULK_CREATE_TABLES = 200;
+
+export type BulkTableRowKey = 'two' | 'four' | 'large6' | 'large8';
+
+export type BulkTableTypeRow = {
+  key: BulkTableRowKey;
+  tableType: TableType;
+  capacity: number;
+  label: string;
+  hint: string;
+};
+
+export const BULK_TABLE_ROWS: readonly BulkTableTypeRow[] = [
+  { key: 'two', tableType: 'two', capacity: 2, label: '2 lugares', hint: 'Mesa compacta' },
+  { key: 'four', tableType: 'four', capacity: 4, label: '4 lugares', hint: 'Mesa padrão' },
+  { key: 'large6', tableType: 'large', capacity: 6, label: 'Grande · 6 lugares', hint: 'Mesa grande' },
+  { key: 'large8', tableType: 'large', capacity: 8, label: 'Grande · 8 lugares', hint: 'Mesa grande' },
+];
+
+export type BulkTableDraft = {
+  tableNumber: number;
+  tableType: TableType;
+  capacity: number;
+  positionX: number;
+  positionY: number;
+  rotation: number;
+};
+
+export type BulkTableGroupPreview = {
+  key: BulkTableRowKey;
+  label: string;
+  count: number;
+  numbers: number[];
+};
+
+export type BulkTablePlan = {
+  tables: BulkTableDraft[];
+  groups: BulkTableGroupPreview[];
+  totalCount: number;
+  totalSeats: number;
+  error: string;
+};
+
+/**
+ * Compacta uma lista de números em faixas contíguas reais.
+ * Ex.: [1, 3, 4] -> "1, 3–4" (nunca inclui números omitidos no intervalo).
+ */
+export function formatTableNumberRanges(numbers: readonly number[]): string {
+  const sorted = [...new Set(numbers)]
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return '';
+  const parts: string[] = [];
+  let runStart = sorted[0];
+  let runEnd = sorted[0];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const value = sorted[index];
+    if (value === runEnd + 1) {
+      runEnd = value;
+      continue;
+    }
+    parts.push(runStart === runEnd ? String(runStart) : `${runStart}–${runEnd}`);
+    runStart = value;
+    runEnd = value;
+  }
+  parts.push(runStart === runEnd ? String(runStart) : `${runStart}–${runEnd}`);
+  return parts.join(', ');
+}
+
+/** Planeja a criação em lote (números, tipos, lugares e posição inicial). */
+export function planBulkTableCreation(input: {
+  counts: Record<BulkTableRowKey, number>;
+  startNumber: number;
+  existingNumbers: readonly number[];
+  activeTables: readonly Pick<
+    TableMapTableDTO,
+    'id' | 'tableNumber' | 'active' | 'rotation'
+  >[];
+  maxTables?: number;
+}): BulkTablePlan {
+  const maxTables = input.maxTables ?? MAX_BULK_CREATE_TABLES;
+  const normalizedCounts = {} as Record<BulkTableRowKey, number>;
+  let totalCount = 0;
+  for (const row of BULK_TABLE_ROWS) {
+    const raw = Number(input.counts[row.key]);
+    const count = Number.isFinite(raw) ? Math.max(0, Math.trunc(raw)) : 0;
+    normalizedCounts[row.key] = count;
+    totalCount += count;
+  }
+  const empty = (error: string): BulkTablePlan => ({
+    tables: [],
+    groups: [],
+    totalCount,
+    totalSeats: 0,
+    error,
+  });
+
+  if (totalCount === 0) return empty('');
+  if (totalCount > maxTables) {
+    return empty(`É possível criar no máximo ${maxTables} mesas por vez.`);
+  }
+  if (
+    !Number.isInteger(input.startNumber) ||
+    input.startNumber < 1 ||
+    input.startNumber > MAX_TABLE_NUMBER
+  ) {
+    return empty('Informe um número inicial inteiro entre 1 e 9999.');
+  }
+
+  const usedNumbers = new Set(input.existingNumbers);
+  const drafts: BulkTableDraft[] = [];
+  const groups: BulkTableGroupPreview[] = [];
+  let cursor = input.startNumber;
+
+  for (const row of BULK_TABLE_ROWS) {
+    const count = normalizedCounts[row.key];
+    if (count === 0) continue;
+    const numbers: number[] = [];
+    for (let index = 0; index < count; index += 1) {
+      while (usedNumbers.has(cursor)) cursor += 1;
+      if (cursor > MAX_TABLE_NUMBER) {
+        return empty('Não há números de mesa disponíveis suficientes até 9999.');
+      }
+      usedNumbers.add(cursor);
+      numbers.push(cursor);
+      drafts.push({
+        tableNumber: cursor,
+        tableType: row.tableType,
+        capacity: row.capacity,
+        rotation: 0,
+        positionX: 0.5,
+        positionY: 0.5,
+      });
+      cursor += 1;
+    }
+    groups.push({ key: row.key, label: row.label, count, numbers });
+  }
+
+  const pseudoTables = [
+    ...input.activeTables.map((table) => ({
+      id: table.id,
+      tableNumber: table.tableNumber,
+      active: true,
+      rotation: table.rotation,
+    })),
+    ...drafts.map((draft, index) => ({
+      id: `__bulk_${index}__`,
+      tableNumber: draft.tableNumber,
+      active: true,
+      rotation: 0,
+    })),
+  ];
+  const layout = planAutoLayout(pseudoTables);
+  const layoutById = new Map(layout.map((item) => [item.tableId, item]));
+  const tables: BulkTableDraft[] = drafts.map((draft, index) => {
+    const position = layoutById.get(`__bulk_${index}__`);
+    return {
+      ...draft,
+      positionX: position?.positionX ?? 0.5,
+      positionY: position?.positionY ?? 0.5,
+    };
+  });
+
+  return {
+    tables,
+    groups,
+    totalCount,
+    totalSeats: drafts.reduce((total, draft) => total + draft.capacity, 0),
+    error: '',
+  };
+}
+
+/** Mesa só pode ser excluída em lote se não possuir reservas atribuídas. */
+export function isTableDeletable(
+  table: Pick<TableMapTableDTO, 'assignments' | 'occupancy'>,
+): boolean {
+  return table.assignments.length === 0 && table.occupancy.assignedPeople === 0;
+}
+
+/** Mantém apenas IDs ainda elegíveis após atualizar as mesas. */
+export function pruneTableSelection(
+  selectedIds: Iterable<string>,
+  tables: readonly TableMapTableDTO[],
+): Set<string> {
+  const eligible = new Set(
+    tables.filter((table) => isTableDeletable(table)).map((table) => table.id),
+  );
+  const next = new Set<string>();
+  for (const id of selectedIds) {
+    if (eligible.has(id)) next.add(id);
+  }
+  return next;
+}
+
+export const BULK_DELETE_CONFLICT_MESSAGE =
+  'Uma ou mais mesas receberam reservas enquanto o diálogo estava aberto. Nenhuma mesa foi excluída; a seleção foi atualizada.';
 
 /** Edições operacionais para Mesas: período atual, sem encerradas/arquivadas. */
 export function operationalTableEvents(events: EventRecord[]): EventRecord[] {

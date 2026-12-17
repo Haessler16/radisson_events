@@ -20,6 +20,8 @@ import {
   assignReservationRoute,
   checkInReservationRoute,
   createTableRoute,
+  createTablesBulkRoute,
+  deleteTablesRoute,
   getTableDetailRoute,
   getTableMapRoute,
   listTablesRoute,
@@ -27,16 +29,23 @@ import {
   unassignReservationRoute,
   updateTableRoute,
 } from '../lib/api/tables/handlers.ts';
+import { ApiError, apiFetch } from '../lib/client-api.ts';
 import {
+  BULK_DELETE_CONFLICT_MESSAGE,
+  MAX_BULK_CREATE_TABLES,
   buildReservationTableLookup,
   clampDragPosition,
   countTableStatuses,
   filterTables,
+  formatTableNumberRanges,
+  isTableDeletable,
   listAssignableReservations,
   operationalTableEvents,
   planAutoLayout,
+  planBulkTableCreation,
   pointerToNormalizedPosition,
   previewOccupancy,
+  pruneTableSelection,
   sortTables,
   type AssignableReservationOption,
 } from '../lib/ui/table-view-model.ts';
@@ -62,6 +71,7 @@ const ENV_KEYS = [
   'APP_SESSION_SECRET',
   'NODE_ENV',
   'APP_ACCESS_PIN',
+  'APP_ALLOWED_ORIGINS',
   'NEXT_PUBLIC_SUPABASE_URL',
   'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
 ] as const;
@@ -501,6 +511,523 @@ test('API mesas: rota de leitura sem sessão em produção devolve 401', async (
   } finally {
     restoreEnv(previous);
   }
+});
+
+test('API mesas: criação em lote transacional, conflitos e falha de escrita', async () => {
+  await withApiEnv(async () => {
+    const validPayload = {
+      eventId: NATAL_2026,
+      tables: [
+        {
+          tableNumber: 1,
+          tableType: 'two',
+          capacity: 2,
+          positionX: 0.2,
+          positionY: 0.3,
+          rotation: 0,
+        },
+        {
+          tableNumber: 2,
+          tableType: 'four',
+          capacity: 4,
+          positionX: 0.6,
+          positionY: 0.4,
+          rotation: 15,
+        },
+      ],
+    };
+
+    // Sem CSRF: bloqueado.
+    const withoutCsrf = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: validPayload,
+        csrf: false,
+      }),
+    );
+    assert.equal(withoutCsrf.status, 403);
+
+    // Lote vazio, números repetidos, capacidade incompatível e campo extra.
+    const empty = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: { eventId: NATAL_2026, tables: [] },
+      }),
+    );
+    assert.equal(empty.status, 422);
+    const duplicate = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: {
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 1, tableType: 'two', capacity: 2 },
+            { tableNumber: 1, tableType: 'four', capacity: 4 },
+          ],
+        },
+      }),
+    );
+    assert.equal(duplicate.status, 422);
+    const badCapacity = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: {
+          eventId: NATAL_2026,
+          tables: [{ tableNumber: 1, tableType: 'large', capacity: 4 }],
+        },
+      }),
+    );
+    assert.equal(badCapacity.status, 422);
+    const massAssignment = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: { ...validPayload, userId: 'forjado', role: 'owner' },
+      }),
+    );
+    assert.equal(massAssignment.status, 422);
+
+    // Criação válida: 201, DTOs e contagem exata.
+    const createdResponse = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', { method: 'POST', body: validPayload }),
+    );
+    assert.equal(createdResponse.status, 201);
+    const createdBody = await jsonBody(createdResponse);
+    assert.equal(createdBody.eventId, NATAL_2026);
+    assert.equal(createdBody.createdCount, 2);
+    assert.equal(createdBody.tables.length, 2);
+    assert.equal(createdBody.tables[0].occupancy.status, 'available');
+    assert.equal('phone' in createdBody.tables[0], false);
+    assert.equal('notes' in createdBody.tables[0], false);
+    let map = await jsonBody(
+      await getTableMapRoute(await demoRequest(`/api/tables/map?eventId=${NATAL_2026}`)),
+    );
+    assert.deepEqual(
+      map.tables.map((table: any) => table.tableNumber),
+      [1, 2],
+    );
+
+    // Conflito com número existente: 409 e nenhuma mesa parcial criada.
+    const conflict = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: {
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 3, tableType: 'two', capacity: 2 },
+            { tableNumber: 2, tableType: 'four', capacity: 4 },
+            { tableNumber: 4, tableType: 'two', capacity: 2 },
+          ],
+        },
+      }),
+    );
+    assert.equal(conflict.status, 409);
+    assert.equal((await jsonBody(conflict)).code, 'TABLE_NUMBER_CONFLICT');
+    map = await jsonBody(
+      await getTableMapRoute(await demoRequest(`/api/tables/map?eventId=${NATAL_2026}`)),
+    );
+    assert.deepEqual(
+      map.tables.map((table: any) => table.tableNumber),
+      [1, 2],
+    );
+
+    // Falha de escrita no repositório: 500 genérico e nenhuma mesa parcial.
+    const originalRename = fs.rename;
+    const originalConsoleError = console.error;
+    fs.rename = async () => {
+      throw new Error('falha simulada de escrita');
+    };
+    console.error = () => undefined;
+    try {
+      const failed = await createTablesBulkRoute(
+        await demoRequest('/api/tables/bulk', {
+          method: 'POST',
+          body: {
+            eventId: NATAL_2026,
+            tables: [
+              { tableNumber: 3, tableType: 'two', capacity: 2 },
+              { tableNumber: 4, tableType: 'four', capacity: 4 },
+            ],
+          },
+        }),
+      );
+      assert.equal(failed.status, 500);
+      const failedText = await failed.text();
+      assert.equal(failedText.includes('falha simulada'), false);
+    } finally {
+      fs.rename = originalRename;
+      console.error = originalConsoleError;
+    }
+    map = await jsonBody(
+      await getTableMapRoute(await demoRequest(`/api/tables/map?eventId=${NATAL_2026}`)),
+    );
+    assert.deepEqual(
+      map.tables.map((table: any) => table.tableNumber),
+      [1, 2],
+    );
+
+    // Limite do schema também é validado na API.
+    const tooMany = await createTablesBulkRoute(
+      await demoRequest('/api/tables/bulk', {
+        method: 'POST',
+        body: {
+          eventId: NATAL_2026,
+          tables: Array.from({ length: MAX_BULK_CREATE_TABLES + 1 }, (_, index) => ({
+            tableNumber: index + 10,
+            tableType: 'two',
+            capacity: 2,
+          })),
+        },
+      }),
+    );
+    assert.equal(tooMany.status, 422);
+  });
+});
+
+test('API mesas: exclusão em lote devolve conflito 409 sem exclusão parcial e preserva o mapa', async () => {
+  await withApiEnv(async () => {
+    const store = new JsonStore();
+    const reservation = await createReservation(store, {
+      guestName: 'Reserva concorrente',
+      adults: 2,
+    });
+    const created = await jsonBody(
+      await createTablesBulkRoute(
+        await demoRequest('/api/tables/bulk', {
+          method: 'POST',
+          body: {
+            eventId: NATAL_2026,
+            tables: [
+              { tableNumber: 1, tableType: 'two', capacity: 2 },
+              { tableNumber: 2, tableType: 'four', capacity: 4 },
+              { tableNumber: 3, tableType: 'two', capacity: 2 },
+            ],
+          },
+        }),
+      ),
+    );
+    const byNumber = new Map<number, string>(
+      created.tables.map((table: any) => [table.tableNumber, table.id]),
+    );
+    const table1 = byNumber.get(1)!;
+    const table2 = byNumber.get(2)!;
+    const table3 = byNumber.get(3)!;
+    assert.ok(table1 && table2 && table3);
+
+    assert.equal(
+      (
+        await assignReservationRoute(
+          await demoRequest('/api/tables/assign', {
+            method: 'POST',
+            body: { reservationId: reservation.id, tableId: table2 },
+          }),
+        )
+      ).status,
+      200,
+    );
+
+    const conflict = await deleteTablesRoute(
+      await demoRequest('/api/tables/delete', {
+        method: 'POST',
+        body: { eventId: NATAL_2026, tableIds: [table1, table2] },
+      }),
+    );
+    assert.equal(conflict.status, 409);
+    assert.equal((await jsonBody(conflict)).code, 'TABLE_HAS_ASSIGNMENTS');
+
+    let map = await jsonBody(
+      await getTableMapRoute(await demoRequest(`/api/tables/map?eventId=${NATAL_2026}`)),
+    );
+    assert.deepEqual(
+      map.tables.map((table: any) => table.tableNumber),
+      [1, 2, 3],
+    );
+    const occupied = map.tables.find((table: any) => table.id === table2);
+    assert.equal(occupied.assignments.length, 1);
+    assert.equal(occupied.occupancy.assignedPeople, 2);
+
+    const okDelete = await deleteTablesRoute(
+      await demoRequest('/api/tables/delete', {
+        method: 'POST',
+        body: { eventId: NATAL_2026, tableIds: [table1, table3] },
+      }),
+    );
+    assert.equal(okDelete.status, 200);
+    assert.equal((await jsonBody(okDelete)).deletedCount, 2);
+    map = await jsonBody(
+      await getTableMapRoute(await demoRequest(`/api/tables/map?eventId=${NATAL_2026}`)),
+    );
+    assert.deepEqual(
+      map.tables.map((table: any) => table.tableNumber),
+      [2],
+    );
+  });
+});
+
+test('API mesas: criação e exclusão em lote sem sessão em produção devolvem 401', async () => {
+  const previous = saveEnv();
+  setEnv('NODE_ENV', 'production');
+  setEnv('APP_ALLOWED_ORIGINS', 'http://localhost:3000');
+  delete process.env.APP_ACCESS_PIN;
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  try {
+    const bulkRequest = new Request('http://localhost:3000/api/tables/bulk', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({
+        eventId: NATAL_2026,
+        tables: [{ tableNumber: 1, tableType: 'two', capacity: 2 }],
+      }),
+    });
+    assert.equal((await createTablesBulkRoute(bulkRequest)).status, 401);
+    const deleteRequest = new Request('http://localhost:3000/api/tables/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({
+        eventId: NATAL_2026,
+        tableIds: ['bbbbbbbb-0000-4000-8000-000000000010'],
+      }),
+    });
+    assert.equal((await deleteTablesRoute(deleteRequest)).status, 401);
+  } finally {
+    restoreEnv(previous);
+  }
+});
+
+test('cliente API: apiFetch preserva status, código de domínio e detalhes', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: 'A mesa possui reservas atribuídas.',
+          code: 'TABLE_HAS_ASSIGNMENTS',
+          details: { tableId: 't1' },
+        }),
+        { status: 409, headers: { 'content-type': 'application/json' } },
+      )) as typeof fetch;
+    await assert.rejects(
+      () => apiFetch('/api/tables/delete', { method: 'POST', body: '{}' }),
+      (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.status, 409);
+        assert.equal(error.code, 'TABLE_HAS_ASSIGNMENTS');
+        assert.equal(error.message, 'A mesa possui reservas atribuídas.');
+        assert.deepEqual(error.details, { tableId: 't1' });
+        return true;
+      },
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Sem código' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(
+      () => apiFetch('/api/tables/bulk', { method: 'POST', body: '{}' }),
+      (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.status, 400);
+        assert.equal(error.code, null);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('UI helpers: faixas reais, plano de criação em lote e seleção de exclusão', () => {
+  // Faixas nunca preenchem números omitidos.
+  assert.equal(formatTableNumberRanges([]), '');
+  assert.equal(formatTableNumberRanges([1]), '1');
+  assert.equal(formatTableNumberRanges([1, 3, 4]), '1, 3–4');
+  assert.equal(formatTableNumberRanges([5, 2, 3, 3]), '2–3, 5');
+  assert.equal(formatTableNumberRanges([1, 2, 3, 7]), '1–3, 7');
+
+  // Plano com número omitido entre mesas do mesmo grupo: 1, 3–4 (não 1–4).
+  const twoOnly = planBulkTableCreation({
+    counts: { two: 3, four: 0, large6: 0, large8: 0 },
+    startNumber: 1,
+    existingNumbers: [2],
+    activeTables: [],
+  });
+  assert.equal(twoOnly.error, '');
+  assert.deepEqual(
+    twoOnly.tables.map((table) => table.tableNumber),
+    [1, 3, 4],
+  );
+  assert.equal(twoOnly.groups[0]?.label, '2 lugares');
+  assert.equal(formatTableNumberRanges(twoOnly.groups[0]!.numbers), '1, 3–4');
+  assert.equal(twoOnly.totalCount, 3);
+  assert.equal(twoOnly.totalSeats, 6);
+  for (const table of twoOnly.tables) {
+    assert.ok(table.positionX >= 0 && table.positionX <= 1);
+    assert.ok(table.positionY >= 0 && table.positionY <= 1);
+  }
+
+  // Contagem por tipo, lugares totais e posições iniciais distintas.
+  const mixed = planBulkTableCreation({
+    counts: { two: 1, four: 2, large6: 1, large8: 1 },
+    startNumber: 10,
+    existingNumbers: [11],
+    activeTables: [
+      { id: 'existing', tableNumber: 1, active: true, rotation: 0 },
+    ],
+  });
+  assert.equal(mixed.error, '');
+  assert.equal(mixed.totalCount, 5);
+  assert.equal(mixed.totalSeats, 2 + 4 + 4 + 6 + 8);
+  assert.deepEqual(
+    mixed.tables.map((table) => table.tableNumber),
+    [10, 12, 13, 14, 15],
+  );
+  assert.equal(mixed.groups.length, 4);
+  assert.equal(
+    new Set(mixed.tables.map((table) => `${table.positionX}:${table.positionY}`)).size,
+    mixed.tables.length,
+  );
+
+  // Validações do plano.
+  const emptyPlan = planBulkTableCreation({
+    counts: { two: 0, four: 0, large6: 0, large8: 0 },
+    startNumber: 1,
+    existingNumbers: [],
+    activeTables: [],
+  });
+  assert.equal(emptyPlan.error, '');
+  assert.equal(emptyPlan.tables.length, 0);
+  const overLimit = planBulkTableCreation({
+    counts: { two: 201, four: 0, large6: 0, large8: 0 },
+    startNumber: 1,
+    existingNumbers: [],
+    activeTables: [],
+  });
+  assert.match(overLimit.error, /200/);
+  assert.equal(overLimit.tables.length, 0);
+  const badStart = planBulkTableCreation({
+    counts: { two: 1, four: 0, large6: 0, large8: 0 },
+    startNumber: 0,
+    existingNumbers: [],
+    activeTables: [],
+  });
+  assert.match(badStart.error, /9999/);
+  const noNumbersLeft = planBulkTableCreation({
+    counts: { two: 2, four: 0, large6: 0, large8: 0 },
+    startNumber: 9999,
+    existingNumbers: [],
+    activeTables: [],
+  });
+  assert.match(noNumbersLeft.error, /9999/);
+
+  // Elegibilidade e poda da seleção em exclusão concorrente.
+  const available = tableDto({
+    id: 'bbbbbbbb-0000-4000-8000-000000000101',
+    tableNumber: 1,
+    occupancy: { capacity: 4, assignedPeople: 0, availableSeats: 4, status: 'available' },
+    assignments: [],
+  });
+  const occupiedByPeople = tableDto({
+    id: 'bbbbbbbb-0000-4000-8000-000000000102',
+    tableNumber: 2,
+    occupancy: { capacity: 4, assignedPeople: 2, availableSeats: 2, status: 'partial' },
+    assignments: [],
+  });
+  const occupiedByAssignment = tableDto({
+    id: 'bbbbbbbb-0000-4000-8000-000000000103',
+    tableNumber: 3,
+    occupancy: { capacity: 4, assignedPeople: 0, availableSeats: 4, status: 'available' },
+    assignments: [assignmentDto()],
+  });
+  const anotherAvailable = tableDto({
+    id: 'bbbbbbbb-0000-4000-8000-000000000104',
+    tableNumber: 4,
+    occupancy: { capacity: 2, assignedPeople: 0, availableSeats: 2, status: 'available' },
+    assignments: [],
+  });
+  assert.equal(isTableDeletable(available), true);
+  assert.equal(isTableDeletable(occupiedByPeople), false);
+  assert.equal(isTableDeletable(occupiedByAssignment), false);
+  const pruned = pruneTableSelection(
+    new Set([
+      available.id,
+      occupiedByPeople.id,
+      occupiedByAssignment.id,
+      anotherAvailable.id,
+      'inexistente',
+    ]),
+    [available, occupiedByPeople, occupiedByAssignment, anotherAvailable],
+  );
+  assert.deepEqual([...pruned].sort(), [available.id, anotherAvailable.id].sort());
+  assert.match(BULK_DELETE_CONFLICT_MESSAGE, /Nenhuma mesa foi excluída/);
+  assert.match(BULK_DELETE_CONFLICT_MESSAGE, /seleção foi atualizada/);
+});
+
+test('UI mesas: cartões móveis, mapa responsivo, bottom sheet e conflito de exclusão', async () => {
+  const listSource = await fs.readFile(
+    path.resolve('components/tables/table-list.tsx'),
+    'utf8',
+  );
+  assert.match(listSource, /<ul[^>]*md:hidden/);
+  assert.match(listSource, /hidden md:block/);
+  assert.match(listSource, /min-w-\[680px\]/);
+  assert.match(listSource, /Ocupação atual/);
+  assert.match(listSource, /Lugares disponíveis/);
+  assert.match(listSource, /min-h-11/);
+
+  const mapSource = await fs.readFile(path.resolve('components/tables/table-map.tsx'), 'utf8');
+  assert.doesNotMatch(mapSource, /minWidth:\s*520/);
+  assert.match(mapSource, /h-\[clamp\(280px,50vh,500px\)\]/);
+  assert.match(mapSource, /TOUCH_DRAG_THRESHOLD = 10/);
+  assert.match(mapSource, /MOUSE_DRAG_THRESHOLD = 6/);
+  assert.match(mapSource, /setPointerCapture/);
+  assert.match(mapSource, /onLostPointerCapture/);
+  assert.match(mapSource, /touch-none/);
+  assert.match(mapSource, /h-11 w-11/);
+
+  const drawerSource = await fs.readFile(path.resolve('components/ui/drawer.tsx'), 'utf8');
+  assert.match(drawerSource, /max-width: 639px/);
+  assert.match(drawerSource, /mobileSheet/);
+  assert.match(drawerSource, /h-\[min\(46vh,360px\)\]/);
+  assert.match(drawerSource, /h-\[min\(78vh,680px\)\]/);
+  assert.match(drawerSource, /data-drawer-close/);
+  assert.match(drawerSource, /overscroll-contain/);
+  assert.match(drawerSource, /safe-area-inset-bottom/);
+  assert.match(drawerSource, /nonModal \? 'pointer-events-none'/);
+  assert.match(drawerSource, /if \(!nonModal\) document\.body\.style\.overflow = 'hidden'/);
+
+  const tableDrawerSource = await fs.readFile(
+    path.resolve('components/tables/table-drawer.tsx'),
+    'utf8',
+  );
+  assert.match(tableDrawerSource, /nonModal/);
+  assert.match(tableDrawerSource, /mobileSheet/);
+
+  const bulkDialogSource = await fs.readFile(
+    path.resolve('components/tables/table-bulk-dialog.tsx'),
+    'utf8',
+  );
+  assert.match(bulkDialogSource, /planBulkTableCreation/);
+  assert.match(bulkDialogSource, /formatTableNumberRanges/);
+  assert.match(bulkDialogSource, /h-11 w-11/);
+  assert.match(bulkDialogSource, /min-h-11/);
+
+  const deleteDialogSource = await fs.readFile(
+    path.resolve('components/tables/table-delete-dialog.tsx'),
+    'utf8',
+  );
+  assert.match(deleteDialogSource, /isTableDeletable/);
+  assert.match(deleteDialogSource, /pruneTableSelection/);
+  assert.match(deleteDialogSource, /min-h-11/);
+
+  const mesasSource = await fs.readFile(
+    path.resolve('app/(painel)/mesas/mesas-client.tsx'),
+    'utf8',
+  );
+  assert.match(mesasSource, /BULK_DELETE_CONFLICT_MESSAGE/);
+  assert.match(mesasSource, /requestError\.code === 'TABLE_HAS_ASSIGNMENTS'/);
+  assert.match(mesasSource, /h-11 w-11/);
+  assert.match(mesasSource, /min-h-11/);
 });
 
 test('UI helpers: filtros, ordenação, distribuição, posição e estados vazios', () => {

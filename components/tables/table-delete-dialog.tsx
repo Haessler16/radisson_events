@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Trash2, Users } from 'lucide-react';
 import type { TableMapTableDTO } from '@/lib/application/tables/dto';
-import { TABLE_TYPE_LABELS } from '@/lib/ui/table-view-model';
+import {
+  TABLE_TYPE_LABELS,
+  isTableDeletable,
+  pruneTableSelection,
+} from '@/lib/ui/table-view-model';
 import { Modal } from '../ui/modal';
 import { ErrorBanner } from '../ui/feedback';
 import { TableStatusBadge } from './table-status';
-
-function isOccupied(table: TableMapTableDTO): boolean {
-  return table.assignments.length > 0 || table.occupancy.assignedPeople > 0;
-}
 
 export function TableDeleteDialog({
   tables,
@@ -26,7 +26,7 @@ export function TableDeleteDialog({
     [tables],
   );
   const deletableIds = useMemo(
-    () => ordered.filter((table) => !isOccupied(table)).map((table) => table.id),
+    () => ordered.filter((table) => isTableDeletable(table)).map((table) => table.id),
     [ordered],
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -34,13 +34,15 @@ export function TableDeleteDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Se o mapa for atualizado enquanto o diálogo está aberto (ex.: uma reserva
+  // foi atribuída em outra sessão), remove da seleção mesas que deixaram de
+  // ser elegíveis, preservando as demais escolhas.
   useEffect(() => {
     setSelectedIds((current) => {
-      const allowed = new Set(deletableIds);
-      const next = new Set([...current].filter((id) => allowed.has(id)));
+      const next = pruneTableSelection(current, ordered);
       return next.size === current.size ? current : next;
     });
-  }, [deletableIds]);
+  }, [ordered]);
 
   const selectedTables = useMemo(
     () => ordered.filter((table) => selectedIds.has(table.id)),
@@ -109,7 +111,7 @@ export function TableDeleteDialog({
             <>
               <button
                 type="button"
-                className="btn-quiet"
+                className="btn-quiet min-h-11"
                 onClick={() => {
                   setError('');
                   setStep('select');
@@ -120,7 +122,7 @@ export function TableDeleteDialog({
               </button>
               <button
                 type="button"
-                className="btn-danger flex items-center justify-center gap-2"
+                className="btn-danger flex min-h-11 items-center justify-center gap-2"
                 onClick={() => void confirmDelete()}
                 disabled={busy || selectedTables.length === 0}
                 aria-busy={busy}
@@ -137,12 +139,17 @@ export function TableDeleteDialog({
             </>
           ) : (
             <>
-              <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+              <button
+                type="button"
+                className="btn-quiet min-h-11"
+                onClick={onClose}
+                disabled={busy}
+              >
                 Cancelar
               </button>
               <button
                 type="button"
-                className="btn-danger flex items-center justify-center gap-2"
+                className="btn-danger flex min-h-11 items-center justify-center gap-2"
                 onClick={() => {
                   setError('');
                   setStep('confirm');
@@ -200,7 +207,7 @@ export function TableDeleteDialog({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                className="btn-quiet !py-2 text-[11px]"
+                className="btn-quiet min-h-11 text-xs"
                 onClick={allDeletableSelected ? clearSelection : selectAllDeletable}
                 disabled={deletableIds.length === 0 || busy}
               >
@@ -213,12 +220,12 @@ export function TableDeleteDialog({
 
           <div className="max-h-[340px] overflow-y-auto rounded-xl border border-line divide-y divide-line">
             {ordered.map((table) => {
-              const occupied = isOccupied(table);
+              const occupied = !isTableDeletable(table);
               const checked = selectedIds.has(table.id);
               return (
                 <label
                   key={table.id}
-                  className={`flex items-center gap-3 px-3 py-2.5 text-xs ${
+                  className={`flex min-h-11 items-center gap-3 px-3 py-3 text-xs ${
                     occupied
                       ? 'cursor-not-allowed bg-surface-soft/60 text-muted'
                       : 'cursor-pointer hover:bg-surface-soft'
@@ -231,6 +238,7 @@ export function TableDeleteDialog({
                 >
                   <input
                     type="checkbox"
+                    className="h-5 w-5 shrink-0 accent-[var(--gold)]"
                     checked={checked}
                     disabled={occupied || busy}
                     onChange={() => toggle(table.id)}

@@ -861,6 +861,101 @@ test('mesas: repositório Supabase usa RPC, valida RLS/erros e não expõe PII',
     ],
     p_request_id: 'req-delete',
   });
+
+  // Criação em lote usa UMA RPC com o array completo e valida o retorno.
+  const bulkRows = [
+    {
+      id: 'bbbbbbbb-0000-4000-8000-000000000021',
+      event_id: NATAL_2026,
+      table_number: 1,
+      table_type: 'two',
+      capacity: 2,
+      position_x: 0.5,
+      position_y: 0.5,
+      rotation: 0,
+      active: true,
+      created_at: '2026-12-01T12:00:00.000Z',
+      updated_at: '2026-12-01T12:00:00.000Z',
+    },
+    {
+      id: 'bbbbbbbb-0000-4000-8000-000000000022',
+      event_id: NATAL_2026,
+      table_number: 2,
+      table_type: 'large',
+      capacity: 8,
+      position_x: 0.25,
+      position_y: 0.75,
+      rotation: 90,
+      active: true,
+      created_at: '2026-12-01T12:00:00.000Z',
+      updated_at: '2026-12-01T12:00:00.000Z',
+    },
+  ];
+  const bulkInput = {
+    eventId: NATAL_2026,
+    tables: [
+      { tableNumber: 1, tableType: 'two' as const, capacity: 2, positionX: 0.5, positionY: 0.5, rotation: 0 },
+      { tableNumber: 2, tableType: 'large' as const, capacity: 8, positionX: 0.25, positionY: 0.75, rotation: 90 },
+    ],
+    requestId: 'req-bulk',
+  };
+  const bulkClient = new FakeTablesClient({
+    rpc: async () => ({ ok: true, tables: bulkRows, createdCount: 2 }),
+  });
+  const bulkRepo = new SupabaseTablesRepository(bulkClient);
+  const bulkCreated = await bulkRepo.createTablesBulk(bulkInput);
+  assert.equal(bulkClient.rpcCalls.length, 1);
+  assert.equal(bulkClient.selectCalls.length, 0);
+  assert.equal(bulkClient.rpcCalls[0]?.fn, 'create_event_tables_bulk');
+  assert.deepEqual(bulkClient.rpcCalls[0]?.args, {
+    p_event_id: NATAL_2026,
+    p_tables: bulkInput.tables,
+    p_request_id: 'req-bulk',
+  });
+  assert.equal(bulkCreated.length, 2);
+  assert.equal(bulkCreated[1]?.tableType, 'large');
+  assert.equal(bulkCreated[1]?.capacity, 8);
+  assert.equal(bulkCreated[1]?.positionY, 0.75);
+
+  // Retorno inconsistente ou erro da RPC são mapeados sem expor detalhes.
+  const mismatchRepo = new SupabaseTablesRepository(
+    new FakeTablesClient({
+      rpc: async () => ({ ok: true, tables: bulkRows, createdCount: 1 }),
+    }),
+  );
+  await expectTableError(() => mismatchRepo.createTablesBulk(bulkInput), 'UPSTREAM_UNAVAILABLE');
+
+  const badShapeRepo = new SupabaseTablesRepository(
+    new FakeTablesClient({
+      rpc: async () => ({ ok: true, tables: 'nao-e-array', createdCount: 2 }),
+    }),
+  );
+  await expectTableError(() => badShapeRepo.createTablesBulk(bulkInput), 'UPSTREAM_UNAVAILABLE');
+
+  const wrongEventRepo = new SupabaseTablesRepository(
+    new FakeTablesClient({
+      rpc: async () => ({
+        ok: true,
+        tables: [{ ...bulkRows[0], event_id: REVEILLON_2026 }],
+        createdCount: 1,
+      }),
+    }),
+  );
+  await expectTableError(
+    () =>
+      wrongEventRepo.createTablesBulk({
+        ...bulkInput,
+        tables: [bulkInput.tables[0]!],
+      }),
+    'EVENT_MISMATCH',
+  );
+
+  const conflictRepo = new SupabaseTablesRepository(
+    new FakeTablesClient({
+      rpc: async () => ({ ok: false, code: 'TABLE_NUMBER_CONFLICT' }),
+    }),
+  );
+  await expectTableError(() => conflictRepo.createTablesBulk(bulkInput), 'TABLE_NUMBER_CONFLICT');
 });
 
 test('mesas: lock local do JSON impede ocupar a última vaga em corrida simulada', async () => {
@@ -890,7 +985,7 @@ test('mesas: lock local do JSON impede ocupar a última vaga em corrida simulada
 });
 
 test('mesas: criação em lote cria várias mesas por tipo e capacidade em uma chamada', async () => {
-  await withFixture('admin', async ({ service }) => {
+  await withFixture('admin', async ({ service, store }) => {
     const tables = [
       ...Array.from({ length: 17 }, (_, index) => ({
         tableNumber: index + 1,
@@ -921,6 +1016,131 @@ test('mesas: criação em lote cria várias mesas por tipo e capacidade em uma c
     assert.equal(map.tables.length, 34);
     assert.equal(map.summary.totalCapacity, 17 * 2 + 15 * 4 + 2 * 8);
     assert.equal(map.tables.every((table) => table.active), true);
+
+    // Uma auditoria `mesa_criada` por mesa do lote, com o número correspondente.
+    const snapshot = await store.snapshot();
+    const createdAudits = snapshot.auditLogs.filter(
+      (entry) => entry.action === 'mesa_criada' && entry.entityType === 'event_table',
+    );
+    assert.equal(createdAudits.length, 34);
+    assert.deepEqual(
+      createdAudits
+        .map((entry) => (entry.metadata as { tableNumber?: number } | null)?.tableNumber)
+        .sort((a, b) => Number(a) - Number(b)),
+      Array.from({ length: 34 }, (_, index) => index + 1),
+    );
+  });
+});
+
+test('mesas: criação em lote delega uma única operação transacional ao repositório', async () => {
+  await withFixture('admin', async ({ repo, service }) => {
+    const originalBulk = repo.createTablesBulk.bind(repo);
+    let bulkCalls = 0;
+    let singleCalls = 0;
+    repo.createTablesBulk = async (input) => {
+      bulkCalls += 1;
+      return originalBulk(input);
+    };
+    repo.createTable = async () => {
+      singleCalls += 1;
+      throw new Error('createTable não deve ser chamado no lote');
+    };
+
+    const created = await service.createTablesBulk({
+      eventId: NATAL_2026,
+      tables: [
+        { tableNumber: 1, tableType: 'two', capacity: 2 },
+        { tableNumber: 2, tableType: 'four', capacity: 4 },
+        { tableNumber: 3, tableType: 'large', capacity: 6 },
+      ],
+    });
+    assert.equal(created.length, 3);
+    assert.equal(bulkCalls, 1);
+    assert.equal(singleCalls, 0);
+  });
+});
+
+test('mesas: criação em lote atômica em falha de escrita JSON não deixa mesas parciais', async () => {
+  await withFixture('admin', async ({ service, store }) => {
+    await addTable(service, { tableNumber: 9, tableType: 'two', capacity: 2 });
+
+    const originalRename = fs.rename;
+    let renameCalls = 0;
+    fs.rename = async () => {
+      renameCalls += 1;
+      throw new Error('falha simulada de escrita em disco');
+    };
+    try {
+      await assert.rejects(
+        () =>
+          service.createTablesBulk({
+            eventId: NATAL_2026,
+            tables: [
+              { tableNumber: 1, tableType: 'two', capacity: 2 },
+              { tableNumber: 2, tableType: 'four', capacity: 4 },
+              { tableNumber: 3, tableType: 'large', capacity: 8 },
+            ],
+          }),
+        /falha simulada/,
+      );
+    } finally {
+      fs.rename = originalRename;
+    }
+
+    // Uma única tentativa de gravação para o lote inteiro.
+    assert.equal(renameCalls, 1);
+    const map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.deepEqual(
+      map.tables.map((table) => table.tableNumber),
+      [9],
+    );
+    const snapshot = await store.snapshot();
+    const createdNumbers = snapshot.auditLogs
+      .filter((entry) => entry.action === 'mesa_criada')
+      .map((entry) => (entry.metadata as { tableNumber?: number } | null)?.tableNumber);
+    assert.deepEqual(createdNumbers, [9]);
+  });
+});
+
+test('mesas: criação em lote bloqueia conflito com mesa inativa e acima de 200', async () => {
+  await withFixture('admin', async ({ service }) => {
+    const inactive = await addTable(service, {
+      tableNumber: 7,
+      tableType: 'four',
+      capacity: 4,
+    });
+    await service.setTableActive({
+      eventId: NATAL_2026,
+      tableId: inactive.id,
+      active: false,
+    });
+
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 7, tableType: 'two', capacity: 2 },
+            { tableNumber: 8, tableType: 'two', capacity: 2 },
+          ],
+        }),
+      'TABLE_NUMBER_CONFLICT',
+    );
+    const map = await service.getTableMap({ eventId: NATAL_2026 });
+    assert.deepEqual(
+      map.tables.map((table) => table.tableNumber),
+      [7],
+    );
+
+    const tooMany = Array.from({ length: 201 }, (_, index) => ({
+      tableNumber: index + 1,
+      tableType: 'two' as const,
+      capacity: 2,
+    }));
+    await expectTableError(
+      () => service.createTablesBulk({ eventId: NATAL_2026, tables: tooMany }),
+      'INVALID_INPUT',
+    );
   });
 });
 
@@ -933,6 +1153,17 @@ test('mesas: criação em lote valida números repetidos, conflitos e permissão
           tables: [
             { tableNumber: 1, tableType: 'two', capacity: 2 },
             { tableNumber: 1, tableType: 'four', capacity: 4 },
+          ],
+        }),
+      'INVALID_INPUT',
+    );
+    await expectTableError(
+      () =>
+        service.createTablesBulk({
+          eventId: NATAL_2026,
+          tables: [
+            { tableNumber: 1, tableType: 'two', capacity: 2 },
+            { tableNumber: 2, tableType: 'two', capacity: 4 },
           ],
         }),
       'INVALID_INPUT',
@@ -1064,6 +1295,46 @@ test('mesas: migration 0015 define exclusão em lote transacional e auditada', a
   assert.match(sql, /audit_logs/i);
   assert.match(sql, /'deletedCount'/);
   assert.match(sql, /v_total > 500/i);
+});
+
+test('mesas: migration 0016 define criação em lote transacional, advisory lock e auditoria', async () => {
+  const sql = await fs.readFile(
+    path.resolve('supabase/migrations/0016_bulk_create_event_tables.sql'),
+    'utf8',
+  );
+  assert.match(sql, /function public\.create_event_tables_bulk\(/i);
+  assert.match(sql, /revoke all on function public\.create_event_tables_bulk\([\s\S]*?\) from public;/i);
+  assert.match(sql, /revoke all on function public\.create_event_tables_bulk\([\s\S]*?\) from anon;/i);
+  assert.match(
+    sql,
+    /grant execute on function public\.create_event_tables_bulk\([\s\S]*?\) to authenticated;/i,
+  );
+  assert.match(sql, /security definer/i);
+  assert.match(sql, /set search_path = public, pg_temp/i);
+  assert.match(sql, /if v_actor_user_id is null or not public\.can_manage_tables\(\)/i);
+  assert.match(sql, /pg_advisory_xact_lock\(hashtext\('event_tables\|' \|\| p_event_id::text\)\)/i);
+  assert.match(sql, /v_total > 200/i);
+  assert.match(sql, /v_table_number = any\(v_numbers\)/i);
+  assert.match(sql, /t\.table_number = any\(v_numbers\)/i);
+  assert.match(sql, /'TABLE_NUMBER_CONFLICT'/);
+  assert.match(sql, /'INVALID_INPUT'/);
+  assert.match(sql, /'EVENT_NOT_FOUND'/);
+  assert.match(sql, /v_rotation_raw < 0/i);
+  assert.match(sql, /v_rotation_raw > 359/i);
+  assert.match(sql, /v_x < 0/i);
+  assert.match(sql, /v_y > 1/i);
+  assert.match(sql, /'mesa_criada'/);
+  assert.match(sql, /audit_logs/i);
+  assert.match(sql, /'createdCount'/);
+  assert.match(sql, /when unique_violation then[\s\S]*?TABLE_NUMBER_CONFLICT/i);
+  assert.match(sql, /when check_violation then[\s\S]*?INVALID_INPUT/i);
+  // Inserts e auditorias ocorrem após a pré-validação integral, dentro de uma
+  // única função transacional; qualquer exceção reverte o lote.
+  const validationIndex = sql.indexOf('Pré-validação integral');
+  const insertIndex = sql.indexOf('insert into public.event_tables');
+  assert.ok(validationIndex >= 0 && insertIndex > validationIndex);
+  assert.equal((sql.match(/insert into public\.event_tables/g) ?? []).length, 1);
+  assert.equal((sql.match(/insert into public\.audit_logs/g) ?? []).length, 1);
 });
 
 test('mesas: migration 0014 define schema, RLS, RPCs, advisory lock e auditoria', async () => {

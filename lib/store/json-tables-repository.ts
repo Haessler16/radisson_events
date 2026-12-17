@@ -29,6 +29,7 @@ import type {
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
   CreateTableRepositoryInput,
+  CreateTablesBulkRepositoryInput,
   DeleteTablesRepositoryInput,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
@@ -286,6 +287,74 @@ export class JsonTablesRepository implements TablesRepository {
       });
       await writeData(data);
       return { ...record };
+    });
+  }
+
+  async createTablesBulk(input: CreateTablesBulkRepositoryInput): Promise<EventTableRecord[]> {
+    return withLock(async () => {
+      if (
+        !Array.isArray(input.tables) ||
+        input.tables.length === 0 ||
+        input.tables.length > 200
+      ) {
+        throw new TableError('INVALID_INPUT');
+      }
+      const seenNumbers = new Set<number>();
+      for (const item of input.tables) {
+        assertValidNumber(item.tableNumber);
+        assertValidTypeCapacity(item.tableType, item.capacity);
+        assertValidPosition(item.positionX);
+        assertValidPosition(item.positionY);
+        assertValidRotation(item.rotation);
+        if (seenNumbers.has(item.tableNumber)) throw new TableError('INVALID_INPUT');
+        seenNumbers.add(item.tableNumber);
+      }
+
+      const data = (await readData()) as TablesData;
+      this.requireEvent(data, input.eventId);
+      const tables = eventTables(data);
+      const existingNumbers = new Set(
+        tables
+          .filter((table) => table.eventId === input.eventId)
+          .map((table) => table.tableNumber),
+      );
+      for (const item of input.tables) {
+        if (existingNumbers.has(item.tableNumber)) {
+          throw new TableError('TABLE_NUMBER_CONFLICT');
+        }
+      }
+
+      const actor = this.resolveActor(data, input.requestId);
+      const now = new Date().toISOString();
+      const records: EventTableRecord[] = input.tables.map((item) => ({
+        id: randomUUID(),
+        eventId: input.eventId,
+        tableNumber: item.tableNumber,
+        tableType: item.tableType,
+        capacity: item.capacity,
+        positionX: item.positionX,
+        positionY: item.positionY,
+        rotation: item.rotation,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      }));
+
+      // Toda a validação ocorreu acima: só então alteramos o store e gravamos
+      // uma única vez (lote atômico, sem escritas intermediárias).
+      for (const record of records) {
+        tables.push(record);
+        this.pushAudit(data, actor, {
+          entityType: 'event_table',
+          entityId: record.id,
+          action: 'mesa_criada',
+          beforeState: null,
+          afterState: record,
+          metadata: { eventId: record.eventId, tableNumber: record.tableNumber },
+        });
+      }
+      await writeData(data);
+      return records.map((record) => ({ ...record }));
     });
   }
 

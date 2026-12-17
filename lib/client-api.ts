@@ -1,12 +1,15 @@
 export class ApiError extends Error {
   status: number;
   details: unknown;
+  /** Código de domínio retornado pela API (ex.: TABLE_HAS_ASSIGNMENTS). */
+  code: string | null;
 
-  constructor(message: string, status: number, details?: unknown) {
+  constructor(message: string, status: number, details?: unknown, code?: string | null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.code = code ?? null;
   }
 }
 
@@ -69,11 +72,12 @@ export async function apiFetch<T>(
     }
   }
   if (!response.ok) {
-    const body = payload as { error?: string; details?: unknown } | null;
+    const body = payload as { error?: string; details?: unknown; code?: unknown } | null;
     throw new ApiError(
       body?.error || `Falha na operação (${response.status}).`,
       response.status,
       body?.details,
+      typeof body?.code === 'string' ? body.code : null,
     );
   }
   return payload as T;

@@ -223,31 +223,11 @@ export class TableService {
   async createTablesBulk(input: unknown): Promise<TableDTO[]> {
     assertCanManageTables(this.principal);
     const parsed = parseInput(createTablesBulkInputSchema, input);
-    const existing = await this.repository.listTables({
+    const created = await this.repository.createTablesBulk({
       eventId: parsed.eventId,
-      includeInactive: true,
+      tables: parsed.tables,
+      requestId: resolveRequestId(parsed.requestId),
     });
-    const existingNumbers = new Set(existing.map((table) => table.tableNumber));
-    for (const item of parsed.tables) {
-      if (existingNumbers.has(item.tableNumber)) {
-        throw new TableError('TABLE_NUMBER_CONFLICT');
-      }
-    }
-    const requestId = resolveRequestId(parsed.requestId);
-    const created: EventTableRecord[] = [];
-    for (const item of parsed.tables) {
-      const table = await this.repository.createTable({
-        eventId: parsed.eventId,
-        tableNumber: item.tableNumber,
-        tableType: item.tableType,
-        capacity: item.capacity,
-        positionX: item.positionX,
-        positionY: item.positionY,
-        rotation: item.rotation,
-        requestId,
-      });
-      created.push(table);
-    }
     return created.map((table) => toTableDTO(table, []));
   }
 

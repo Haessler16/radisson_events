@@ -35,7 +35,7 @@ import {
 } from '@/components/tables/table-bulk-dialog';
 import { TableDeleteDialog } from '@/components/tables/table-delete-dialog';
 import { AssignDialog } from '@/components/tables/assign-dialog';
-import { apiFetch } from '@/lib/client-api';
+import { ApiError, apiFetch } from '@/lib/client-api';
 import { hasPermission } from '@/lib/security/permissions';
 import { AccessDenied } from '@/components/ui/access-denied';
 import type {
@@ -54,6 +54,7 @@ import {
   type TableLayoutPosition,
 } from '@/lib/ui/table-layout-state';
 import {
+  BULK_DELETE_CONFLICT_MESSAGE,
   TABLE_STATUS_FILTER_OPTIONS,
   TABLE_STATUS_LABELS,
   TABLE_TYPE_FILTER_OPTIONS,
@@ -462,14 +463,26 @@ export default function MesasClient() {
 
   async function handleBulkDelete(tableIds: string[]) {
     if (!eventId) return;
-    const result = await tableRequest<{ eventId: string; deletedCount: number }>(
-      '/api/tables/delete',
-      'POST',
-      {
-        eventId,
-        tableIds,
-      },
-    );
+    let result: { eventId: string; deletedCount: number };
+    try {
+      result = await tableRequest<{ eventId: string; deletedCount: number }>(
+        '/api/tables/delete',
+        'POST',
+        {
+          eventId,
+          tableIds,
+        },
+      );
+    } catch (requestError) {
+      // Conflito concorrente: o servidor não excluiu nenhuma mesa. Atualiza o
+      // mapa para refletir as reservas atribuídas nesse intervalo e deixa o
+      // diálogo remover da seleção as mesas que deixaram de ser elegíveis.
+      if (requestError instanceof ApiError && requestError.code === 'TABLE_HAS_ASSIGNMENTS') {
+        await loadMap(eventId, true);
+        throw new Error(BULK_DELETE_CONFLICT_MESSAGE);
+      }
+      throw requestError;
+    }
     if (selectedTableId && tableIds.includes(selectedTableId)) {
       setSelectedTableId(null);
     }
@@ -706,7 +719,7 @@ export default function MesasClient() {
             <CalendarDays size={14} aria-hidden />
             <span className="sr-only">Selecionar edição</span>
             <select
-              className="field !w-auto !py-2 text-xs"
+              className="field min-h-11 !w-auto !py-2 text-xs"
               value={eventId}
               onChange={(event) => changeEvent(event.target.value)}
               aria-label="Selecionar edição"
@@ -792,7 +805,7 @@ export default function MesasClient() {
           />
           <button
             type="button"
-            className="btn-primary mt-4 flex items-center gap-2"
+            className="btn-primary mt-4 flex min-h-11 items-center gap-2"
             onClick={() => void loadMap(eventId, false)}
           >
             <RefreshCw size={14} /> Tentar novamente
@@ -829,7 +842,7 @@ export default function MesasClient() {
                   <button
                     type="button"
                     aria-pressed={view === 'map'}
-                    className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
+                    className={`flex min-h-11 items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
                       view === 'map'
                         ? 'bg-gold font-semibold text-on-accent'
                         : 'text-ink-soft hover:bg-surface-soft'
@@ -841,7 +854,7 @@ export default function MesasClient() {
                   <button
                     type="button"
                     aria-pressed={view === 'list'}
-                    className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
+                    className={`flex min-h-11 items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
                       view === 'list'
                         ? 'bg-gold font-semibold text-on-accent'
                         : 'text-ink-soft hover:bg-surface-soft'
@@ -853,7 +866,7 @@ export default function MesasClient() {
                 </div>
 
                 <select
-                  className="field !w-auto min-w-[132px] !py-2 text-xs"
+                  className="field min-h-11 !w-auto min-w-[132px] !py-2 text-xs"
                   value={statusFilter}
                   onChange={(event) => setStatusFilter(event.target.value as TableStatusFilter)}
                   aria-label="Filtrar por estado"
@@ -866,7 +879,7 @@ export default function MesasClient() {
                 </select>
 
                 <select
-                  className="field !w-auto min-w-[142px] !py-2 text-xs"
+                  className="field min-h-11 !w-auto min-w-[142px] !py-2 text-xs"
                   value={typeFilter}
                   onChange={(event) => setTypeFilter(event.target.value as TableTypeFilter)}
                   aria-label="Filtrar por tipo de mesa"
@@ -885,7 +898,7 @@ export default function MesasClient() {
                     aria-hidden
                   />
                   <input
-                    className="field !py-2 !pl-9 text-xs"
+                    className="field min-h-11 !py-2 !pl-9 text-xs"
                     placeholder="Buscar mesa ou reserva..."
                     value={searchInput}
                     onChange={(event) => setSearchInput(event.target.value)}
@@ -899,21 +912,21 @@ export default function MesasClient() {
                   <>
                     <button
                       type="button"
-                      className="btn-primary flex items-center gap-2"
+                      className="btn-primary flex min-h-11 items-center gap-2"
                       onClick={() => setBulkOpen(true)}
                     >
                       <Plus size={14} /> Adicionar mesas
                     </button>
                     <button
                       type="button"
-                      className="btn-quiet flex items-center gap-2"
+                      className="btn-quiet flex min-h-11 items-center gap-2"
                       onClick={openAutoLayout}
                     >
                       <Sparkles size={14} /> Distribuição automática
                     </button>
                     <button
                       type="button"
-                      className="btn-quiet flex items-center gap-2 text-rose-700"
+                      className="btn-quiet flex min-h-11 items-center gap-2 text-rose-700"
                       onClick={() => setDeleteOpen(true)}
                       disabled={effectiveTables.length === 0}
                       title="Selecionar e excluir várias mesas desocupadas"
@@ -924,12 +937,12 @@ export default function MesasClient() {
                 )}
                 <button
                   type="button"
-                  className="btn-quiet !p-2.5"
+                  className="btn-quiet flex h-11 w-11 items-center justify-center !p-0"
                   onClick={() => void loadMap(eventId, true)}
                   title="Atualizar mesas"
                   aria-label="Atualizar mesas"
                 >
-                  <RefreshCw size={14} />
+                  <RefreshCw size={15} />
                 </button>
               </div>
             </div>
@@ -941,7 +954,7 @@ export default function MesasClient() {
               {hasActiveFilters && (
                 <button
                   type="button"
-                  className="text-[11px] font-semibold text-gold hover:underline"
+                  className="inline-flex min-h-11 items-center text-[11px] font-semibold text-gold hover:underline"
                   onClick={clearFilters}
                 >
                   Limpar filtros
@@ -968,7 +981,7 @@ export default function MesasClient() {
               />
               <button
                 type="button"
-                className="btn-quiet !py-2 text-xs"
+                className="btn-quiet min-h-11 text-xs"
                 onClick={() => dispatchLayout({ type: 'clear-error' })}
               >
                 Fechar
@@ -986,7 +999,7 @@ export default function MesasClient() {
                   canManage ? (
                     <button
                       type="button"
-                      className="btn-primary flex items-center gap-2"
+                      className="btn-primary flex min-h-11 items-center gap-2"
                       onClick={() => setBulkOpen(true)}
                     >
                       <Plus size={15} /> Adicionar mesas
@@ -1002,7 +1015,7 @@ export default function MesasClient() {
                 title="Nenhuma mesa encontrada"
                 description="Ajuste os filtros ou a busca para encontrar as mesas desta edição."
                 action={
-                  <button type="button" className="btn-quiet" onClick={clearFilters}>
+                  <button type="button" className="btn-quiet min-h-11" onClick={clearFilters}>
                     Limpar filtros
                   </button>
                 }
@@ -1016,7 +1029,11 @@ export default function MesasClient() {
                   title="Nenhuma mesa ativa neste filtro"
                   description="As mesas encontradas estão inativas. Use a vista de lista para reativá-las."
                   action={
-                    <button type="button" className="btn-quiet" onClick={() => setView('list')}>
+                    <button
+                      type="button"
+                      className="btn-quiet min-h-11"
+                      onClick={() => setView('list')}
+                    >
                       Ver lista
                     </button>
                   }
@@ -1165,7 +1182,7 @@ export default function MesasClient() {
                   )}
                   <button
                     type="button"
-                    className="btn-quiet"
+                    className="btn-quiet min-h-11"
                     onClick={() => setAutoLayoutOpen(false)}
                     disabled={autoLayoutBusy}
                   >
@@ -1173,7 +1190,7 @@ export default function MesasClient() {
                   </button>
                   <button
                     type="button"
-                    className="btn-primary flex items-center gap-2"
+                    className="btn-primary flex min-h-11 items-center gap-2"
                     onClick={() => void confirmAutoLayout()}
                     disabled={autoLayoutBusy || autoLayoutItems.length === 0}
                   >
