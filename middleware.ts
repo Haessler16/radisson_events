@@ -42,6 +42,7 @@ export async function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
   const isApi = pathname.startsWith("/api");
+  const isPublicOAuthMetadata = pathname === "/.well-known/oauth-protected-resource";
 
   // Camada 1 de CSRF: nenhuma mutação de API sem origem confiável.
   // (As rotas revalidam; o middleware barra cedo, antes de qualquer processamento.)
@@ -87,7 +88,7 @@ export async function middleware(request: NextRequest) {
   const isLogin = pathname === "/login";
 
   // Rotas de API respondem 401 por conta própria (handleRoute), não são redirecionadas.
-  if (!user && !isLogin && !isApi) {
+  if (!user && !isLogin && !isApi && !isPublicOAuthMetadata) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";

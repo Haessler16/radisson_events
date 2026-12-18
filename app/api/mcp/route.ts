@@ -23,6 +23,7 @@ import { enforceRateLimit, rateLimitIdentifier } from '../../../lib/security/rat
 import { RateLimitError } from '../../../lib/security/errors';
 import { authenticateMcpRequest } from '../../../lib/mcp/auth';
 import { createEventMcpServer } from '../../../lib/mcp/server';
+import { wwwAuthenticateHeader } from '../../../lib/mcp/oauth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -70,7 +71,7 @@ function jsonError(status: number, message: string): Response {
     'x-content-type-options': 'nosniff',
     vary: 'authorization',
   };
-  if (status === 401) headers['www-authenticate'] = 'Bearer realm="mcp"';
+  if (status === 401) headers['www-authenticate'] = wwwAuthenticateHeader();
   return new Response(JSON.stringify({ error: message }), { status, headers });
 }
 

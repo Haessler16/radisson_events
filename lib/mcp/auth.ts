@@ -20,10 +20,16 @@ import {
   getSupabasePublishableKey,
   getSupabaseUrl,
 } from '../supabase/rest.ts';
+import {
+  getMcpResourceUrl,
+  tokenScopesValid,
+} from './oauth.ts';
 
 export type McpAuthConfig = {
   issuer: string;
   audience: string;
+  /** Resource canônico que tokens OAuth devem ter em `aud`. */
+  resource?: string | null;
   jwks: JWTVerifyGetKey;
   resolveRole: (userId: string, token: string) => Promise<PrincipalRole>;
 };
@@ -80,6 +86,7 @@ export function getMcpAuthConfig(): McpAuthConfig | null {
   return {
     issuer: `${url}/auth/v1`,
     audience: 'authenticated',
+    resource: getMcpResourceUrl(),
     jwks: jwksFor(`${url}/auth/v1/.well-known/jwks.json`),
     resolveRole: (userId, token) =>
       resolveRoleFromUserRoles(url, publishableKey, userId, token),
@@ -118,6 +125,28 @@ export async function authenticateMcpRequest(
       return { ok: false, status: 401 };
     }
 
+    // Tokens OAuth (emitidos pelo OAuth Server) têm `client_id`. Eles só são
+    // aceitos com audience ligada ao resource canônico do MCP; tokens de
+    // sessão comuns (sem client_id) seguem o fluxo legado.
+    const oauthClientId =
+      typeof payload.client_id === 'string' && payload.client_id.length > 0
+        ? payload.client_id
+        : null;
+    if (oauthClientId) {
+      if (!config.resource) return { ok: false, status: 401 };
+      const audiences = Array.isArray(payload.aud)
+        ? payload.aud.filter((value): value is string => typeof value === 'string')
+        : typeof payload.aud === 'string'
+          ? [payload.aud]
+          : [];
+      if (!audiences.includes(config.resource)) {
+        return { ok: false, status: 401 };
+      }
+      if (!tokenScopesValid(payload.scope)) {
+        return { ok: false, status: 401 };
+      }
+    }
+
     const role = await config.resolveRole(userId, token);
     return {
       ok: true,
@@ -126,7 +155,11 @@ export async function authenticateMcpRequest(
         clientId: userId,
         scopes: [role],
         expiresAt: payload.exp,
-        extra: { userId, role },
+        extra: {
+          userId,
+          role,
+          ...(oauthClientId ? { oauthClientId } : {}),
+        },
       },
     };
   } catch {
