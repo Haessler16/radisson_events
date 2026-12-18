@@ -38,10 +38,10 @@ const NAV: readonly NavItem[] = [
   { href: '/eventos', label: 'Eventos', icon: Layers, permission: 'events.manage' },
   { href: '/reservas', label: 'Reservas', icon: CalendarDays, permission: 'reservations.view' },
   { href: '/mesas', label: 'Mesas', icon: LayoutGrid, permission: 'tables.view' },
+  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined, permission: 'analytics.view' },
   { href: '/informacoes', label: 'Informações', icon: BookOpen, permission: 'information.view' },
   { href: '/funcionarios', label: 'Funcionários', icon: Users, permission: 'employees.view' },
   { href: '/importar', label: 'Importar planilha', icon: Upload, permission: 'import.use' },
-  { href: '/analise', label: 'Análise de eventos', icon: ChartNoAxesCombined, permission: 'analytics.view' },
   { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync, permission: 'sync.use' },
   { href: '/auditoria', label: 'Auditoria', icon: History, permission: 'audit.view' },
 ];
