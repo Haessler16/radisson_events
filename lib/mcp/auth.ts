@@ -192,23 +192,20 @@ export async function authenticateMcpRequest(
       scopes: [role],
       expiresAt: payload.exp,
       extra: {
-
         userId,
-
         role,
         ...(oauthClientId ? { oauthClientId } : {}),
-       ,
-      permissions: [...permissions],
-      mustChangePassword,
-    },
-  };
-  TRUSTED_AUTH_INFO.add(authInfo);
-  return { ok: true, authInfo };
-} catch {
-  // Token inválido/expirado, JWKS indisponível ou claims inesperadas:
-  // a resposta é sempre a mesma para não revelar a causa.
-  return { ok: false, status: 401 };
-}
+        permissions: [...permissions],
+        mustChangePassword,
+      },
+    };
+    TRUSTED_AUTH_INFO.add(authInfo);
+    return { ok: true, authInfo };
+  } catch {
+    // Token inválido/expirado, JWKS indisponível ou claims inesperadas:
+    // a resposta é sempre a mesma para não revelar a causa.
+    return { ok: false, status: 401 };
+  }
 }
 
 /**

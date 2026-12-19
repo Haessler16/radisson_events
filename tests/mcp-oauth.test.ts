@@ -9,8 +9,11 @@ import {
 } from 'jose';
 import {
   authenticateMcpRequest,
+  principalFromAuthInfo,
   type McpAuthConfig,
 } from '../lib/mcp/auth.ts';
+import { ALL_PERMISSIONS, type Permission } from '../lib/security/permissions.ts';
+import type { ResolvedAccess } from '../lib/supabase/access.ts';
 import {
   buildProtectedResourceMetadata,
   getMcpAuthorizationServer,
@@ -314,3 +317,288 @@ test('PRM: configuração ausente ou HTTP em produção falha fechado (503)', as
     },
   );
 });
+
+test('PRM: MCP_RESOURCE_URL fora de /api/mcp ou com query/credenciais é inválida', async () => {
+  await withEnv(
+    {
+      NODE_ENV: 'production',
+      NEXT_PUBLIC_SUPABASE_URL: 'https://project.supabase.co',
+    },
+    () => {
+      for (const value of [
+        'https://app.example.com/',
+        'https://app.example.com/api/other',
+        'https://app.example.com/api/mcp?x=1',
+        'https://app.example.com/api/mcp#frag',
+        'https://user:pass@app.example.com/api/mcp',
+        'not-a-url',
+      ]) {
+        process.env.MCP_RESOURCE_URL = value;
+        assert.equal(getMcpResourceUrl(), null, value);
+        assert.equal(buildProtectedResourceMetadata(), null, value);
+      }
+    },
+  );
+});
+
+function configWithAccess(
+  keys: Keys,
+  resolveAccess: McpAuthConfig['resolveAccess'],
+  resource: string | null = RESOURCE,
+): McpAuthConfig {
+  return {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    resource,
+    jwks: keys.jwks,
+    resolveAccess,
+  };
+}
+
+function accessFor(role: ResolvedAccess['role'], permissions: readonly Permission[]): ResolvedAccess {
+  return { userId: 'user-1', role, permissions, mustChangePassword: false };
+}
+
+test('OAuth + resolveAccess: token com client_id, aud correta e scopes permitidos preserva permissões dinâmicas', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, {
+    sub: 'user-1',
+    audience: [AUDIENCE, RESOURCE],
+    clientId: 'client-123',
+    scope: 'openid profile email offline_access',
+  });
+  let received: { userId: string; token: string } | null = null;
+  const result = await authenticateMcpRequest(
+    bearerRequest(token),
+    configWithAccess(keys, async (userId, receivedToken) => {
+      received = { userId, token: receivedToken };
+      return accessFor('operator', ['dashboard.view', 'reservations.view']);
+    }),
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(received, { userId: 'user-1', token });
+  assert.equal(result.authInfo.extra?.oauthClientId, 'client-123');
+  const principal = principalFromAuthInfo(result.authInfo);
+  assert.equal(principal.role, 'operator');
+  assert.deepEqual([...principal.permissions], ['dashboard.view', 'reservations.view']);
+});
+
+test('OAuth + resolveAccess: JWT sem client_id (sessão normal) continua aceito', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'user-1', audience: AUDIENCE });
+  for (const resource of [RESOURCE, null]) {
+    const result = await authenticateMcpRequest(
+      bearerRequest(token),
+      configWithAccess(keys, async () => accessFor('operator', ['reservations.view']), resource),
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) continue;
+    assert.equal(result.authInfo.extra?.oauthClientId, undefined);
+    assert.deepEqual([...principalFromAuthInfo(result.authInfo).permissions], ['reservations.view']);
+  }
+});
+
+test('OAuth + resolveAccess: token expirado, issuer/audience errados falham fechado sem consultar o banco', async () => {
+  const keys = await makeKeys();
+  let calls = 0;
+  const resolveAccess = async (): Promise<ResolvedAccess> => {
+    calls += 1;
+    return accessFor('owner', ALL_PERMISSIONS);
+  };
+  const config = configWithAccess(keys, resolveAccess);
+
+  const expired = await new SignJWT({ role: 'authenticated' })
+    .setProtectedHeader({ alg: 'RS256', kid: KID })
+    .setSubject('user-1')
+    .setIssuer(ISSUER)
+    .setAudience(AUDIENCE)
+    .setIssuedAt(Math.floor(Date.now() / 1000) - 600)
+    .setExpirationTime(Math.floor(Date.now() / 1000) - 60)
+    .sign(keys.privateKey);
+  const wrongIssuer = await new SignJWT({ role: 'authenticated' })
+    .setProtectedHeader({ alg: 'RS256', kid: KID })
+    .setSubject('user-1')
+    .setIssuer('https://evil.example/auth/v1')
+    .setAudience(AUDIENCE)
+    .setExpirationTime('5m')
+    .sign(keys.privateKey);
+  const wrongAudience = await new SignJWT({ role: 'authenticated' })
+    .setProtectedHeader({ alg: 'RS256', kid: KID })
+    .setSubject('user-1')
+    .setIssuer(ISSUER)
+    .setAudience('other')
+    .setExpirationTime('5m')
+    .sign(keys.privateKey);
+
+  for (const token of [expired, wrongIssuer, wrongAudience]) {
+    assert.deepEqual(await authenticateMcpRequest(bearerRequest(token), config), {
+      ok: false,
+      status: 401,
+    });
+  }
+  assert.equal(calls, 0);
+});
+
+test('OAuth + resolveAccess: token OAuth sem resource canônico, scopes inválidos ou sem MCP_RESOURCE_URL é recusado', async () => {
+  const keys = await makeKeys();
+  let calls = 0;
+  const resolveAccess = async (): Promise<ResolvedAccess> => {
+    calls += 1;
+    return accessFor('owner', ALL_PERMISSIONS);
+  };
+
+  const cases: Array<{ audience: string | string[]; scope: string | undefined; resource: string | null }> = [
+    { audience: AUDIENCE, scope: 'openid', resource: RESOURCE },
+    { audience: [AUDIENCE, 'https://other.example/api/mcp'], scope: 'openid', resource: RESOURCE },
+    { audience: [AUDIENCE, RESOURCE], scope: 'openid evil', resource: RESOURCE },
+    { audience: [AUDIENCE, RESOURCE], scope: undefined, resource: RESOURCE },
+    { audience: [AUDIENCE, RESOURCE], scope: 'openid', resource: null },
+  ];
+  for (const item of cases) {
+    const token = await signToken(keys.privateKey, {
+      sub: 'user-1',
+      audience: item.audience,
+      clientId: 'client-123',
+      scope: item.scope,
+    });
+    const result = await authenticateMcpRequest(
+      bearerRequest(token),
+      configWithAccess(keys, resolveAccess, item.resource),
+    );
+    assert.deepEqual(result, { ok: false, status: 401 });
+  }
+  assert.equal(calls, 0);
+});
+
+test('resolveAccess: owner, admin, eventos, operator e usuário sem fila explícita recebem permissões do banco', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'user-1' });
+
+  const scenarios: Array<{ name: string; access: ResolvedAccess; check: (p: readonly Permission[]) => void }> = [
+    {
+      name: 'owner',
+      access: accessFor('owner', ALL_PERMISSIONS),
+      check: (p) => {
+        assert.equal(p.length, ALL_PERMISSIONS.length);
+        assert.ok(p.includes('users.manage_owner'));
+      },
+    },
+    {
+      name: 'admin',
+      access: accessFor('admin', ['dashboard.view', 'users.manage', 'users.manage_owner']),
+      check: (p) => {
+        assert.equal(p.includes('users.manage'), true);
+        assert.equal(p.includes('users.manage_owner'), false);
+        assert.equal(p.includes('analytics.view'), false);
+        assert.equal(p.includes('dashboard.view'), true);
+      },
+    },
+    {
+      name: 'eventos',
+      access: accessFor('eventos', ['dashboard.view', 'tables.view', 'tables.manage', 'users.manage']),
+      check: (p) => {
+        assert.equal(p.includes('tables.manage'), true);
+        assert.equal(p.includes('tables.view'), true);
+        assert.equal(p.includes('users.manage'), false);
+        assert.equal(p.includes('analytics.view'), false);
+      },
+    },
+    {
+      name: 'operator',
+      access: accessFor('operator', ['dashboard.view', 'reservations.view']),
+      check: (p) => {
+        assert.deepEqual([...p], ['dashboard.view', 'reservations.view']);
+      },
+    },
+    {
+      name: 'sem fila explícita (RPC devolve operator ativo)',
+      access: accessFor('operator', ['dashboard.view', 'reservations.view', 'events.view']),
+      check: (p) => {
+        assert.equal(p.includes('events.view'), true);
+        assert.equal(p.includes('tables.manage'), false);
+      },
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const result = await authenticateMcpRequest(
+      bearerRequest(token),
+      configWithAccess(keys, async () => scenario.access),
+    );
+    assert.equal(result.ok, true, scenario.name);
+    if (!result.ok) continue;
+    assert.equal(result.authInfo.extra?.role, scenario.access.role, scenario.name);
+    scenario.check(principalFromAuthInfo(result.authInfo).permissions);
+  }
+});
+
+test('resolveAccess: usuário desativado, banido, com senha temporária, erro do RPC ou userId divergente é recusado', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'user-1' });
+
+  const invalid: Array<{ name: string; resolveAccess: McpAuthConfig['resolveAccess'] }> = [
+    { name: 'desativado (RPC retorna null)', resolveAccess: async () => null },
+    { name: 'banido (RPC retorna null)', resolveAccess: async () => null },
+    {
+      name: 'senha temporária',
+      resolveAccess: async () => ({
+        userId: 'user-1',
+        role: 'owner',
+        permissions: ALL_PERMISSIONS,
+        mustChangePassword: true,
+      }),
+    },
+    {
+      name: 'erro do RPC (lança)',
+      resolveAccess: async () => {
+        throw new Error('RPC get_my_access indisponível');
+      },
+    },
+    {
+      name: 'userId divergente do sub',
+      resolveAccess: async () => ({
+        userId: 'outro-usuario',
+        role: 'owner',
+        permissions: ALL_PERMISSIONS,
+        mustChangePassword: false,
+      }),
+    },
+  ];
+
+  for (const item of invalid) {
+    assert.deepEqual(
+      await authenticateMcpRequest(bearerRequest(token), configWithAccess(keys, item.resolveAccess)),
+      { ok: false, status: 401 },
+      item.name,
+    );
+  }
+});
+
+test('principal: permissões dinâmicas só valem no AuthInfo confiável; AuthInfo plano usa a matriz estática', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'user-1' });
+  const result = await authenticateMcpRequest(
+    bearerRequest(token),
+    configWithAccess(keys, async () => accessFor('operator', ['dashboard.view'])),
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const trusted = principalFromAuthInfo(result.authInfo);
+  assert.deepEqual([...trusted.permissions], ['dashboard.view']);
+
+  // Cópia plana com as mesmas claims não é confiável: perde o recorte dinâmico
+  // e recebe apenas a matriz padrão do papel, nunca permissões extras.
+  const untrusted = principalFromAuthInfo({
+    ...result.authInfo,
+    extra: {
+      ...result.authInfo.extra,
+      role: 'operator',
+      permissions: ['analytics.view', 'users.manage_owner'],
+    },
+  } as never);
+  assert.equal(untrusted.permissions.includes('analytics.view'), false);
+  assert.equal(untrusted.permissions.includes('users.manage_owner'), false);
+  assert.equal(untrusted.permissions.includes('reservations.view'), true);
+});
+

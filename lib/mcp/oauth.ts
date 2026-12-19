@@ -25,8 +25,11 @@ export function getMcpResourceUrl(): string | null {
     if (url.protocol !== 'https:' && !(!production && url.protocol === 'http:')) {
       return null;
     }
-    if (!url.pathname || url.pathname === '/') return null;
-    return `${url.origin}${url.pathname.replace(/\/$/, '')}`;
+    // Deve apontar para o endpoint MCP canônico, incluindo `/api/mcp`.
+    const pathname = url.pathname.replace(/\/$/, '');
+    if (pathname !== '/api/mcp') return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    return `${url.origin}${pathname}`;
   } catch {
     return null;
   }
