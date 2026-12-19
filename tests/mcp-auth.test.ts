@@ -14,6 +14,7 @@ import {
   type McpAuthConfig,
 } from '../lib/mcp/auth.ts';
 import { EventReadError } from '../lib/application/events/errors.ts';
+import type { Permission } from '../lib/security/permissions.ts';
 
 const ISSUER = 'https://project.supabase.co/auth/v1';
 const AUDIENCE = 'authenticated';
@@ -206,4 +207,98 @@ test('auth: Principal e token exigem AuthInfo validado', () => {
     () => tokenFromAuthInfo(undefined),
     (error: unknown) => error instanceof EventReadError && error.code === 'AUTH_EXPIRED',
   );
+});
+
+
+test('auth: resolveAccess aplica permissões dinâmicas e rejeita senha temporária', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'user-dyn' });
+
+  const dynamicConfig: McpAuthConfig = {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    jwks: keys.jwks,
+    resolveAccess: async (userId) => ({
+      userId,
+      role: 'operator',
+      permissions: ['dashboard.view', 'reservations.view'] as readonly Permission[],
+      mustChangePassword: false,
+    }),
+  };
+  const dynamic = await authenticateMcpRequest(bearerRequest(token), dynamicConfig);
+  assert.equal(dynamic.ok, true);
+  if (!dynamic.ok) return;
+  const principal = principalFromAuthInfo(dynamic.authInfo);
+  assert.equal(principal.role, 'operator');
+  assert.equal(principal.permissions.includes('reservations.view'), true);
+  assert.equal(principal.permissions.includes('analytics.view'), false);
+  assert.equal(principal.permissions.includes('audit.view'), false);
+  assert.equal(dynamic.authInfo.extra?.mustChangePassword, false);
+
+  const mustChange: McpAuthConfig = {
+    ...dynamicConfig,
+    resolveAccess: async (userId) => ({
+      userId,
+      role: 'operator',
+      permissions: ['reservations.view'] as readonly Permission[],
+      mustChangePassword: true,
+    }),
+  };
+  assert.deepEqual(await authenticateMcpRequest(bearerRequest(token), mustChange), {
+    ok: false,
+    status: 401,
+  });
+
+  const mismatched: McpAuthConfig = {
+    ...dynamicConfig,
+    resolveAccess: async () => ({
+      userId: 'outro-usuario',
+      role: 'admin',
+      permissions: ['analytics.view'] as readonly Permission[],
+      mustChangePassword: false,
+    }),
+  };
+  assert.deepEqual(await authenticateMcpRequest(bearerRequest(token), mismatched), {
+    ok: false,
+    status: 401,
+  });
+});
+
+test('auth: usuário bloqueado por cambio obrigatório de senha não acessa MCP', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'blocked-user' });
+  const blocked: McpAuthConfig = {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    jwks: keys.jwks,
+    resolveAccess: async (userId) => ({
+      userId,
+      role: 'operator',
+      permissions: ['dashboard.view', 'reservations.view'] as readonly Permission[],
+      mustChangePassword: true,
+    }),
+  };
+
+  assert.deepEqual(await authenticateMcpRequest(bearerRequest(token), blocked), {
+    ok: false,
+    status: 401,
+  });
+});
+
+test('auth: AuthInfo plano forjado com permissions não eleva o Principal', () => {
+  const forged = principalFromAuthInfo({
+    token: 'forjado',
+    clientId: 'u1',
+    scopes: ['operator'],
+    extra: {
+      userId: 'u1',
+      role: 'operator',
+      permissions: ['users.manage_owner', 'analytics.view', 'tables.manage'],
+    },
+  } as never);
+  assert.equal(forged.role, 'operator');
+  assert.equal(forged.permissions.includes('users.manage_owner'), false);
+  assert.equal(forged.permissions.includes('analytics.view'), false);
+  assert.equal(forged.permissions.includes('tables.manage'), false);
+  assert.equal(forged.permissions.includes('reservations.view'), true);
 });

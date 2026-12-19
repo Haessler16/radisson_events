@@ -10,6 +10,7 @@ import {
   ChartNoAxesCombined,
   FolderSync,
   History,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   Layers,
@@ -17,11 +18,13 @@ import {
   Menu,
   RefreshCw,
   Upload,
+  UserCog,
   Users,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { hasPermission, type Permission } from '@/lib/security/permissions';
+import type { Permission } from '@/lib/security/permissions';
+import { sessionHasPermission } from '@/lib/security/session-permissions';
 import { useApp } from './app-provider';
 import { useSync } from './sync/sync-provider';
 import { ThemeToggle } from './ui/theme-toggle';
@@ -44,6 +47,7 @@ const NAV: readonly NavItem[] = [
   { href: '/importar', label: 'Importar planilha', icon: Upload, permission: 'import.use' },
   { href: '/sincronizacao', label: 'Sincronização', icon: FolderSync, permission: 'sync.use' },
   { href: '/auditoria', label: 'Auditoria', icon: History, permission: 'audit.view' },
+  { href: '/usuarios', label: 'Usuários', icon: UserCog, permission: 'users.manage' },
 ];
 
 function pageTitle(pathname: string): string {
@@ -61,7 +65,7 @@ export function Sidebar({ children }: { children: ReactNode }) {
   const pendingReview = files.filter((file) => file.status === 'review').length;
   const reviewLabel = `${pendingReview} planilha${pendingReview === 1 ? '' : 's'} em revisão`;
   // A navegação é apenas conforto: cada página/endpoint revalida no servidor.
-  const visibleNav = NAV.filter((item) => hasPermission(session?.role, item.permission));
+  const visibleNav = NAV.filter((item) => sessionHasPermission(session, item.permission));
 
   const nav = (
     <>
@@ -211,7 +215,17 @@ export function Sidebar({ children }: { children: ReactNode }) {
               <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
             </button>
             <ThemeToggle />
-            {hasPermission(session?.role, 'import.use') && (
+            {session?.authenticated && (
+              <Link
+                href="/alterar-senha"
+                className="btn-quiet !p-2.5"
+                title="Alterar senha"
+                aria-label="Alterar senha"
+              >
+                <KeyRound size={15} />
+              </Link>
+            )}
+            {sessionHasPermission(session, 'import.use') && (
               <Link href="/importar" className="btn-quiet hidden sm:flex items-center gap-2">
                 <Upload size={14} /> Importar
               </Link>

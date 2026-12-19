@@ -10,7 +10,7 @@ export async function PATCH(
 ) {
   return handleRoute(
     request,
-    { auth: 'required', rateLimit: { bucket: 'employees:update', limit: 30, windowSeconds: 60 } },
+    { auth: 'required', permission: 'employees.manage', rateLimit: { bucket: 'employees:update', limit: 30, windowSeconds: 60 } },
     async ({ actor }) => {
       const { id } = await context.params;
       if (!/^[0-9a-f-]{36}$/i.test(id)) {

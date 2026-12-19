@@ -36,7 +36,10 @@ export async function getStore(request: Request): Promise<DataStore> {
     if (!url || !apiKey) {
       throw new AppError('Supabase configurado sem URL ou chave publishable.', 503);
     }
-    return new SupabaseStore({ url, apiKey, accessToken: session.accessToken });
+    return new SupabaseStore(
+      { url, apiKey, accessToken: session.accessToken },
+      { permissions: session.permissions },
+    );
   }
 
   if (isProduction()) {
@@ -60,7 +63,7 @@ export async function getStore(request: Request): Promise<DataStore> {
  */
 export function getSystemStore(): DataStore {
   const serviceRole = getServiceRoleConfig();
-  if (serviceRole) return new SupabaseStore(serviceRole);
+  if (serviceRole) return new SupabaseStore(serviceRole); // contexto de sistema: todas as seções
 
   if (supabaseConfigured()) {
     throw new AppError(

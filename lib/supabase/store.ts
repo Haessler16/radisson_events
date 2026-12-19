@@ -44,6 +44,7 @@ import type {
   UpdateReservationInput,
 } from '../store/types.ts';
 import { SupabaseRest, eq, type SupabaseConfig } from './rest.ts';
+import type { Permission } from '../security/permissions.ts';
 import {
   auditToRow,
   employeeToRow,
@@ -180,27 +181,66 @@ function mapReservationTableCapacityError(error: unknown): never {
 export class SupabaseStore implements DataStore {
   readonly kind = 'supabase' as const;
   private readonly rest: SupabaseRest;
+  /**
+   * Permissões efetivas do usuário. `null` = contexto de sistema
+   * (service_role), que pode carregar todas as seções. Com permissões, apenas
+   * as tabelas autorizadas são consultadas (evita 403/RLS e não desperdiça
+   * chamadas); o filtro final ainda é aplicado em `/api/state`.
+   */
+  private readonly permissions: readonly Permission[] | null;
 
-  constructor(config: SupabaseConfig) {
+  constructor(
+    config: SupabaseConfig,
+    options: { permissions?: readonly Permission[] } = {},
+  ) {
     this.rest = new SupabaseRest(config);
+    this.permissions = options.permissions ? [...options.permissions] : null;
+  }
+
+  private can(permission: Permission): boolean {
+    return this.permissions === null || this.permissions.includes(permission);
   }
 
   private async loadData(): Promise<StoreData> {
+    const canEvents = this.can('events.view');
+    const canEmployees = this.can('employees.view');
+    const canReservations = this.can('reservations.view');
+    const canInfo = this.can('information.view');
+    const canAudit = this.can('audit.view');
+    const canImport = this.can('import.use');
+
     const [events, employees, reservations, payments, infoBlocks, auditLogs, importBatches] =
       await Promise.all([
-        this.rest.select<Record<string, unknown>>('events', 'select=*&order=created_at.asc'),
-        this.rest.select<Record<string, unknown>>('employees', 'select=*&order=name.asc'),
-        this.rest.select<Record<string, unknown>>('reservations', 'select=*&order=created_at.desc'),
-        this.rest.select<Record<string, unknown>>('payments', 'select=*&order=created_at.asc'),
-        this.rest.select<Record<string, unknown>>('info_blocks', 'select=*&order=position.asc'),
-        this.rest.select<Record<string, unknown>>(
-          'audit_logs',
-          'select=*&order=created_at.desc&limit=200',
-        ),
-        this.rest.select<Record<string, unknown>>(
-          'import_batches',
-          'select=*&order=created_at.desc&limit=100',
-        ),
+        canEvents
+          ? this.rest.select<Record<string, unknown>>('events', 'select=*&order=created_at.asc')
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canEmployees
+          ? this.rest.select<Record<string, unknown>>('employees', 'select=*&order=name.asc')
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canReservations
+          ? this.rest.select<Record<string, unknown>>(
+              'reservations',
+              'select=*&order=created_at.desc',
+            )
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canReservations
+          ? this.rest.select<Record<string, unknown>>('payments', 'select=*&order=created_at.asc')
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canInfo
+          ? this.rest.select<Record<string, unknown>>('info_blocks', 'select=*&order=position.asc')
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canAudit
+          ? this.rest.select<Record<string, unknown>>(
+              'audit_logs',
+              'select=*&order=created_at.desc&limit=200',
+            )
+          : Promise.resolve([] as Record<string, unknown>[]),
+        canImport
+          ? this.rest.select<Record<string, unknown>>(
+              'import_batches',
+              'select=*&order=created_at.desc&limit=100',
+            )
+          : Promise.resolve([] as Record<string, unknown>[]),
       ]);
     const hasCurrentPeriodColumn = events.some((row) => 'is_current_period' in row);
     if (!hasCurrentPeriodColumn && events.length > 0 && !warnedMissingCurrentPeriod) {
@@ -209,6 +249,8 @@ export class SupabaseStore implements DataStore {
         '[supabase] coluna events.is_current_period ausente. Aplique a migration 0008; até lá, só edições "open" contam como período atual.',
       );
     }
+    const canLegacy = canReservations || this.can('analytics.view');
+    const canAnalytics = this.can('analytics.view');
     return {
       version: 2,
       events: events.map((row) => {
@@ -217,17 +259,23 @@ export class SupabaseStore implements DataStore {
           ? event
           : { ...event, isCurrentPeriod: (event.status ?? 'open') === 'open' };
       }),
-      eventTypes: await this.selectOptional('event_types', 'select=*&order=name.asc', toEventType),
-      legacyFinancials: await this.selectOptional(
-        'reservation_legacy_financials',
-        'select=*',
-        toLegacyFinancial,
-      ),
-      metricSnapshots: await this.selectOptional(
-        'event_metric_snapshots',
-        'select=*&order=snapshot_date.asc',
-        toMetricSnapshot,
-      ),
+      eventTypes: canEvents
+        ? await this.selectOptional('event_types', 'select=*&order=name.asc', toEventType)
+        : [],
+      legacyFinancials: canLegacy
+        ? await this.selectOptional(
+            'reservation_legacy_financials',
+            'select=*',
+            toLegacyFinancial,
+          )
+        : [],
+      metricSnapshots: canAnalytics
+        ? await this.selectOptional(
+            'event_metric_snapshots',
+            'select=*&order=snapshot_date.asc',
+            toMetricSnapshot,
+          )
+        : [],
       employees: employees.map(toEmployee),
       reservations: reservations.map(toReservation),
       payments: payments.map(toPayment),
@@ -1247,8 +1295,16 @@ export class SupabaseStore implements DataStore {
   async commitImport(input: ImportCommitInput, actor: Actor): Promise<ImportCommitResult> {
     const event = await this.event(input.eventId);
     assertEventAcceptsImport(event, input.isHistoricalImport === true);
-    const actorContext = await this.actorContext(actor);
-    const employeeRows = await this.rest.select<Record<string, unknown>>('employees', 'select=*');
+    // A importação pode ser concedida sem `employees.view`; nesse caso não
+    // consultamos funcionários (RLS devolveria vazio e perderíamos a
+    // atribuição de forma confusa) e seguimos com atribuição compartilhada.
+    const canReadEmployees = this.can('employees.view');
+    const actorContext = canReadEmployees
+      ? await this.actorContext(actor)
+      : { ...actor, employeeId: null, label: 'Operação compartilhada' };
+    const employeeRows = canReadEmployees
+      ? await this.rest.select<Record<string, unknown>>('employees', 'select=*')
+      : [];
     const employees = employeeRows.map(toEmployee);
     const rows = input.rows.map((row) => {
       const employee = row.employeeName
@@ -1289,7 +1345,7 @@ export class SupabaseStore implements DataStore {
         duplicates: { rowNumber: number; guestName: string; reason: string }[];
         conflicts?: { rowNumber: number; guestName: string; reason: string }[];
         replayed?: boolean;
-      }>('import_reservations_batch', {
+      }>('import_reservations_batch_authorized', {
         p_event_id: input.eventId,
         p_file_name: input.fileName,
         p_rows: rows,
@@ -1351,7 +1407,7 @@ export class SupabaseStore implements DataStore {
           /could not find the function|schema cache|function public\./i.test(error.message));
       if (missingFunction) {
         throw new AppError(
-          'A importação em lote requer as migrations 0002–0007 aplicadas no Supabase (função import_reservations_batch de 11 argumentos).',
+          'A importação em lote requer as migrations 0002–0007 e 0018 aplicadas no Supabase (função import_reservations_batch_authorized).',
           503,
         );
       }

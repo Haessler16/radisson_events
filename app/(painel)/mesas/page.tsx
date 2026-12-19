@@ -1,8 +1,7 @@
 import { Suspense } from 'react';
 import { AccessDenied } from '@/components/ui/access-denied';
 import { LoadingState } from '@/components/ui/feedback';
-import { hasPermission } from '@/lib/security/permissions';
-import { getServerRole } from '@/lib/supabase/server-role';
+import { accessHasPermission, getServerAccess } from '@/lib/supabase/server-role';
 import MesasClient from './mesas-client';
 
 export const dynamic = 'force-dynamic';
@@ -12,8 +11,8 @@ export const dynamic = 'force-dynamic';
  * recebe acesso negado; as rotas de API repetem a verificação no servidor.
  */
 export default async function TablesPage() {
-  const role = await getServerRole();
-  if (!hasPermission(role, 'tables.view')) {
+  const access = await getServerAccess();
+  if (!accessHasPermission(access, 'tables.view')) {
     return (
       <AccessDenied
         title="Mesas restrito"

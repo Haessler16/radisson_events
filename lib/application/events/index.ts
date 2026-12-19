@@ -13,6 +13,7 @@ export type { Principal, PrincipalRole } from './authorization.ts';
 export {
   assertCanRead,
   assertCanViewAnalytics,
+  assertHasPermission,
   assertValidPrincipal,
   canViewAnalytics,
   canViewSensitiveReservation,

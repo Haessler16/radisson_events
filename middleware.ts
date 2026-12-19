@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { supabaseConfigured } from "@/lib/supabase/env";
+import { getSupabaseEnv, supabaseConfigured } from "@/lib/supabase/env";
+import { fetchMyAccess } from "@/lib/supabase/access";
 import { updateSession } from "@/lib/supabase/middleware";
 import { assertTrustedOrigin, isMutation } from "@/lib/security/csrf";
 import {
@@ -84,31 +85,70 @@ export async function middleware(request: NextRequest) {
     );
   }
 
-  const { supabaseResponse, user } = await updateSession(request, requestHeaders);
+  const { supabaseResponse, user, accessToken } = await updateSession(request, requestHeaders);
   const isLogin = pathname === "/login";
+  const isPasswordChange = pathname === "/alterar-senha";
 
-  // Rotas de API respondem 401 por conta própria (handleRoute), não são redirecionadas.
-  if (!user && !isLogin && !isApi && !isPublicOAuthMetadata) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.search = "";
-    url.searchParams.set("next", pathname);
-    return harden(
-      withSessionCookies(NextResponse.redirect(url), supabaseResponse),
-      csp,
-      headerName,
-    );
-  }
+  // Rotas de API respondem 401/403 por conta própria (handleRoute), não são
+  // redirecionadas. Páginas são decididas com acesso efetivo do banco.
+  if (!isApi && !isPublicOAuthMetadata) {
+    if (!user) {
+      if (!isLogin) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.search = "";
+        url.searchParams.set("next", pathname);
+        return harden(
+          withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+          csp,
+          headerName,
+        );
+      }
+      return harden(supabaseResponse, csp, headerName);
+    }
 
-  if (user && isLogin) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    url.search = "";
-    return harden(
-      withSessionCookies(NextResponse.redirect(url), supabaseResponse),
-      csp,
-      headerName,
-    );
+    const { supabaseUrl, supabaseKey } = getSupabaseEnv();
+    const sub = typeof user === "object" && user && "sub" in user ? String(user.sub ?? "") : "";
+    const access = accessToken && sub
+      ? await fetchMyAccess(supabaseUrl, supabaseKey, accessToken, sub)
+      : null;
+
+    if (!access) {
+      // Sessão inativa/banida/desativada: não redireciona login ↔ dashboard
+      // (evita loop). Permanece no login; qualquer outra página volta ao login.
+      if (isLogin) return harden(supabaseResponse, csp, headerName);
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.search = "";
+      url.searchParams.set("denied", "1");
+      return harden(
+        withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+        csp,
+        headerName,
+      );
+    }
+
+    if (isLogin) {
+      const url = request.nextUrl.clone();
+      url.pathname = access.mustChangePassword ? "/alterar-senha" : "/dashboard";
+      url.search = "";
+      return harden(
+        withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+        csp,
+        headerName,
+      );
+    }
+
+    if (access.mustChangePassword && !isPasswordChange) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/alterar-senha";
+      url.search = "";
+      return harden(
+        withSessionCookies(NextResponse.redirect(url), supabaseResponse),
+        csp,
+        headerName,
+      );
+    }
   }
 
   return harden(supabaseResponse, csp, headerName);

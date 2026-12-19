@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
   return handleRoute(
     request,
-    { auth: 'required', rateLimit: { bucket: 'employees:create', limit: 30, windowSeconds: 60 } },
+    { auth: 'required', permission: 'employees.manage', rateLimit: { bucket: 'employees:create', limit: 30, windowSeconds: 60 } },
     async ({ actor }) => {
       const payload = await readJson(request, employeeCreateSchema);
       const store = await getStore(request);

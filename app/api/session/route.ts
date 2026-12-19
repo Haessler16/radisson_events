@@ -12,7 +12,7 @@ import {
   verifyPin,
 } from '@/lib/auth';
 import { pinAuthEnabled } from '@/lib/security/config';
-import { permissionsFor } from '@/lib/security/permissions';
+import { identityPermissions } from '@/lib/api';
 import { storeKind } from '@/lib/store';
 import { supabaseConfigured } from '@/lib/supabase/env';
 import { createClient as createSupabaseServerClient } from '@/lib/supabase/server';
@@ -24,7 +24,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   return handleRoute(
     request,
-    { auth: 'optional', rateLimit: { bucket: 'session:read', limit: 300, windowSeconds: 60, scope: 'ip' } },
+    { auth: 'optional', skipPasswordChangeGate: true, rateLimit: { bucket: 'session:read', limit: 300, windowSeconds: 60, scope: 'ip' } },
     async ({ identity }) => {
       const headers = new Headers();
       if (identity) {
@@ -44,8 +44,10 @@ export async function GET(request: Request) {
           method: supabaseConfigured() ? 'supabase' : pinAuthEnabled() ? 'pin' : 'open',
           // Papel e permissões lidos no servidor. A interface apenas oculta
           // ações; a autorização real acontece em cada rota e no RLS.
+          userId: identity?.userId ?? null,
           role: identity?.role ?? null,
-          permissions: identity ? permissionsFor(identity.role) : [],
+          permissions: identityPermissions(identity),
+          mustChangePassword: identity?.mustChangePassword === true,
         },
         { headers },
       );
@@ -61,6 +63,7 @@ export async function POST(request: Request) {
       // Falha fechada: se o contador distribuído cair em produção, o login para.
       rateLimit: { bucket: 'auth:pin', limit: 5, windowSeconds: 600, scope: 'ip', strict: true },
       skipCsrf: true,
+      skipPasswordChangeGate: true,
     },
     async () => {
       if (!pinAuthEnabled()) {
@@ -92,6 +95,7 @@ export async function DELETE(request: Request) {
       // Sair não altera dados de negócio; exigir CSRF aqui só travaria o usuário
       // com cookie CSRF expirado.
       skipCsrf: true,
+      skipPasswordChangeGate: true,
     },
     async () => {
       if (supabaseConfigured()) {

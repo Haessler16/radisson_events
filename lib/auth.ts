@@ -19,7 +19,7 @@ import {
 } from './security/config.ts';
 import { readCookieValue, serializeCookie } from './security/cookies.ts';
 import { securityLog } from './security/logging.ts';
-import type { AppRole } from './security/permissions.ts';
+import { permissionsFor, type AppRole, type Permission } from './security/permissions.ts';
 import { supabaseConfigured } from './supabase/env.ts';
 import { getRequestSession } from './supabase/request.ts';
 
@@ -37,6 +37,16 @@ export type RequestIdentity = {
    * para preservar o uso local; em produção o PIN é desabilitado.
    */
   role: AppRole;
+  /**
+   * Permissões efetivas resolvidas no servidor (matriz dinâmica). Opcional
+   * apenas para compatibilidade de testes antigos; quando ausente, a
+   * autorização usa a matriz estática do papel.
+   */
+  permissions?: readonly Permission[];
+  /** Troca obrigatória de senha pendente (primeiro acesso). */
+  mustChangePassword?: boolean;
+  /** Token do usuário Supabase (nunca exposto ao navegador). */
+  accessToken?: string | null;
 };
 
 function bytesToHex(bytes: ArrayBuffer): string {
@@ -145,6 +155,9 @@ export async function getRequestIdentity(request: Request): Promise<RequestIdent
           userId: session.userId,
           sessionId: session.userId,
           role: session.role,
+          permissions: session.permissions,
+          mustChangePassword: session.mustChangePassword,
+          accessToken: session.accessToken,
         };
       }
     } catch {
@@ -155,14 +168,30 @@ export async function getRequestIdentity(request: Request): Promise<RequestIdent
   if (pinAuthEnabled()) {
     const token = readCookieValue(request, COOKIE_NAME);
     if (token && (await verifySessionToken(token))) {
-      return { method: 'pin', userId: null, sessionId: token, role: 'admin' };
+      return {
+        method: 'pin',
+        userId: null,
+        sessionId: token,
+        role: 'admin',
+        permissions: permissionsFor('admin'),
+        mustChangePassword: false,
+        accessToken: null,
+      };
     }
   }
 
   // Demonstração local (nunca em produção): sessão fixa por processo, somente
   // para que o pipeline de CSRF/rate limiting continue ativo nos testes manuais.
   if (demoModeAllowed()) {
-    return { method: 'demo', userId: null, sessionId: 'demo-local', role: 'admin' };
+    return {
+      method: 'demo',
+      userId: null,
+      sessionId: 'demo-local',
+      role: 'admin',
+      permissions: permissionsFor('admin'),
+      mustChangePassword: false,
+      accessToken: null,
+    };
   }
 
   return null;
@@ -208,6 +237,17 @@ export function clearSessionCookie(): string {
     sameSite: 'Strict',
     path: '/',
   });
+}
+
+/** Opções do cookie CSRF legível pelo cliente (double submit). */
+export function csrfCookieOptions(secure = isProduction()) {
+  return {
+    httpOnly: false,
+    secure,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: SESSION_TTL_SECONDS,
+  };
 }
 
 /** Cookie CSRF legível pelo cliente (double submit) — não é credencial. */

@@ -1,6 +1,5 @@
 import { AccessDenied } from '@/components/ui/access-denied';
-import { hasPermission } from '@/lib/security/permissions';
-import { getServerRole } from '@/lib/supabase/server-role';
+import { accessHasPermission, getServerAccess } from '@/lib/supabase/server-role';
 import AnaliseClient from './analise-client';
 
 export const dynamic = 'force-dynamic';
@@ -11,8 +10,8 @@ export const dynamic = 'force-dynamic';
  * calculado/exibido.
  */
 export default async function AnalisePage() {
-  const role = await getServerRole();
-  if (!hasPermission(role, 'analytics.view')) {
+  const access = await getServerAccess();
+  if (!accessHasPermission(access, 'analytics.view')) {
     return (
       <AccessDenied
         title="Análise de eventos restrita"

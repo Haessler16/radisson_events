@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { APP_ROLES, type AppRole } from './security/permissions.ts';
+import {
+  ALL_PERMISSIONS,
+  APP_ROLES,
+  MANAGED_ROLES,
+  isPermission,
+  type AppRole,
+} from './security/permissions.ts';
 
 /**
  * Todos os schemas são `strict()`: campos desconhecidos são rejeitados (nada de
@@ -291,6 +297,68 @@ export const pinSchema = z
  */
 export const appRoleSchema = z.enum(APP_ROLES as unknown as [AppRole, ...AppRole[]]);
 
+/** Papéis administráveis pela tela de usuários (owner é fixo e nunca atribuível). */
+export const managedRoleSchema = z.enum(
+  MANAGED_ROLES as unknown as [typeof MANAGED_ROLES[number], ...typeof MANAGED_ROLES[number][]],
+);
+
+const emailSchema = safeString(254, 3)
+  .transform((value) => value.toLowerCase())
+  .refine(
+    (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value),
+    'E-mail inválido.',
+  );
+
+const passwordSchema = safeString(200, 8).refine(
+  (value) => value.length >= 8,
+  'A senha deve ter ao menos 8 caracteres.',
+);
+
+export const userCreateSchema = z
+  .object({
+    email: emailSchema,
+    temporaryPassword: passwordSchema,
+    role: managedRoleSchema,
+  })
+  .strict();
+
+export const userRoleUpdateSchema = z
+  .object({
+    role: managedRoleSchema,
+  })
+  .strict();
+
+export const userActiveUpdateSchema = z
+  .object({
+    active: z.boolean(),
+  })
+  .strict();
+
+export const userPasswordChangeSchema = z
+  .object({
+    currentPassword: safeString(200, 1),
+    newPassword: passwordSchema,
+  })
+  .strict()
+  .refine((value) => value.currentPassword !== value.newPassword, {
+    message: 'A nova senha deve ser diferente da atual.',
+    path: ['newPassword'],
+  });
+
+export const rolePermissionsSchema = z
+  .object({
+    role: managedRoleSchema,
+    permissions: z
+      .record(z.string(), z.boolean())
+      .refine(
+        (value) =>
+          Object.keys(value).length === ALL_PERMISSIONS.length &&
+          Object.keys(value).every((key) => isPermission(key)),
+        'A matriz deve conter exatamente as permissões do catálogo.',
+      ),
+  })
+  .strict();
+
 export const adminSetUserRoleSchema = z
   .object({
     userId: z.string().uuid(),
@@ -310,3 +378,8 @@ export type EventEditionCreatePayload = z.infer<typeof eventEditionCreateSchema>
 export type EventEditionUpdatePayload = z.infer<typeof eventEditionUpdateSchema>;
 export type AppRolePayload = z.infer<typeof appRoleSchema>;
 export type AdminSetUserRolePayload = z.infer<typeof adminSetUserRoleSchema>;
+export type UserCreatePayload = z.infer<typeof userCreateSchema>;
+export type UserRoleUpdatePayload = z.infer<typeof userRoleUpdateSchema>;
+export type UserActiveUpdatePayload = z.infer<typeof userActiveUpdateSchema>;
+export type UserPasswordChangePayload = z.infer<typeof userPasswordChangeSchema>;
+export type RolePermissionsPayload = z.infer<typeof rolePermissionsSchema>;

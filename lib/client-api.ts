@@ -36,6 +36,19 @@ function readClientCookie(name: string): string | null {
   return null;
 }
 
+export function hasClientCsrfCookie(): boolean {
+  return readClientCookie(CSRF_COOKIE) !== null;
+}
+
+/**
+ * Reemite o cookie CSRF da sessão atual via GET /api/session. Usado por telas
+ * fora do AppProvider (ex.: /alterar-senha) antes de mutações.
+ */
+export async function refreshCsrfCookie(): Promise<void> {
+  if (typeof document === 'undefined') return;
+  await apiFetch('/api/session', { method: 'GET' });
+}
+
 export async function apiFetch<T>(
   url: string,
   init: RequestInit = {},

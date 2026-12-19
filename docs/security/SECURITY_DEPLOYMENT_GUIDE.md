@@ -23,7 +23,7 @@ rollback, resposta a incidentes e checklist de produção.
 | `APP_RATE_LIMIT_SALT` | opcional | segredo | sal extra para pseudonimizar IPs/contas |
 | `CSP_MODE` | opcional | servidor | `report-only` para observar violações antes de bloquear |
 | `CSP_REPORT_URI` | opcional | servidor | destino dos relatórios (padrão `/api/csp-report` em produção) |
-| `SUPABASE_SERVICE_ROLE_KEY` | **não** | segredo | não é usada por nenhuma rota. Se mantida para tarefas administrativas, nunca com `NEXT_PUBLIC_` |
+| `SUPABASE_SERVICE_ROLE_KEY` | recomendada (servidor) | segredo | usada apenas no servidor pela Admin API (administração de usuários, banir/desbanir, troca de senha), compensação de criação, snapshots agendados e script de importação histórica. Nunca no navegador nem com `NEXT_PUBLIC_`; sem ela, operações administrativas respondem 503 |
 | `APP_ACCESS_PIN` | **não em produção** | — | ignorada quando `NODE_ENV=production`; se presente em produção, o arranque avisa |
 | `APP_SESSION_SECRET` (dev) | só com PIN | — | em dev, ausente → segredo aleatório por processo |
 | `DATA_FILE` | opcional (dev) | — | caminho do JSON de demonstração |
@@ -54,17 +54,23 @@ rollback, resposta a incidentes e checklist de produção.
    Rebaixar para operator: `update public.user_roles set role='operator' where user_id='<uuid>';`
 4. **Auth settings**: exigir confirmação de e-mail; senha mínima ≥ 12; ativar rate limits do
    próprio Supabase Auth (Authentication → Rate Limits) como segunda camada.
-5. **Chaves**: usar a publishable/anon no app. A `service_role` não é necessária para a
-   aplicação; se existir no ambiente, restringir o acesso ao painel.
+5. **Chaves**: usar a publishable/anon no app/navegador. A `service_role` fica restrita ao
+   servidor (`lib/supabase/admin.ts`, `lib/api/user-admin.ts`, cron de snapshots e script de
+   importação) para Admin API e tarefas de sistema; nunca é exposta ao navegador nem usada como
+   fallback de consultas de usuário/MCP. Sem ela, administração de usuários e troca de senha
+   respondem 503.
 6. **Backups**: habilitar PITR/backups diários. A auditoria é append-only; não há rotina de
    expurgo automático (ver §8).
 
 ### Matriz de permissões resultante (resumo)
 
-`operator`: ler eventos/funcionários/informações/auditoria; criar/editar reservas e pagamentos;
-excluir pagamentos. `admin`: tudo do operator + gerenciar eventos, funcionários, informações,
-configurações e valores históricos. `anon`: nada. `audit_logs`: somente INSERT (com o próprio
-`auth.uid()`) e SELECT; UPDATE/DELETE/TRUNCATE bloqueados por trigger.
+A partir das migrations `0017`/`0018`, `owner` é fixo com todas as permissões; `admin`,
+`eventos` e `operator` partem dos padrões da aplicação (por exemplo, `eventos` inclui mesas e
+não inclui Analytics; `operator` não inclui mesas/Analytics) e podem ser ajustados pelo owner na
+matriz (`role_permissions`), com invariantes protegidas no banco/UI: `users.manage_owner` é
+exclusiva do owner, `users.manage` é permanente para admin e proibida para eventos/operator, e
+permissões de edição exigem a respectiva visualização. `anon`: nada. `audit_logs`: somente INSERT
+(com o próprio `auth.uid()`) e SELECT; UPDATE/DELETE/TRUNCATE bloqueados por trigger.
 
 ---
 

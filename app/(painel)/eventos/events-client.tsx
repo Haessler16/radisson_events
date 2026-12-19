@@ -11,7 +11,7 @@ import {
   Tags,
 } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
-import { hasPermission } from '@/lib/security/permissions';
+import { sessionHasPermission } from '@/lib/security/session-permissions';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatCard } from '@/components/ui/stat-card';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -35,7 +35,7 @@ import { computeEditionMetrics } from '@/lib/domain/analytics';
 
 export default function EventsPage() {
   const { data, loading, mutate, notify, session } = useApp();
-  const canManage = hasPermission(session?.role, 'events.manage');
+  const canManage = sessionHasPermission(session, 'events.manage');
   const [tab, setTab] = useState<EventsTab>('editions');
   const [typeFilter, setTypeFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');

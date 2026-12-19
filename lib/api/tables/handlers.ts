@@ -39,6 +39,7 @@ async function serviceFor(context: RouteContext, request: Request): Promise<Tabl
   return resolveTablesService(request, {
     userId: context.identity.userId,
     role: context.identity.role,
+    permissions: context.identity.permissions,
     employeeId: context.actor.employeeId,
     sessionId: context.identity.sessionId,
   });

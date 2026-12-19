@@ -25,10 +25,14 @@ type SessionInfo = {
   store: 'json' | 'supabase';
   demoMode: boolean;
   method: 'supabase' | 'pin' | 'open';
+  /** Identidade autenticada (para desabilitar autoedição na UI). */
+  userId?: string | null;
   /** Papel calculado no servidor. A interface só oculta ações; a autorização é no servidor. */
   role: AppRole | null;
-  /** Permissões derivadas do papel; usadas apenas para renderizar a interface. */
+  /** Permissões efetivas resolvidas no servidor; usadas apenas na interface. */
   permissions: Permission[];
+  /** Primeiro acesso com senha temporária: redireciona para /alterar-senha. */
+  mustChangePassword?: boolean;
 };
 
 type AppContextValue = {
@@ -162,6 +166,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const info = await apiFetch<SessionInfo>('/api/session');
       setSession(info);
       if (info.authenticated) {
+        if (info.mustChangePassword && window.location.pathname !== '/alterar-senha') {
+          window.location.href = '/alterar-senha';
+          return;
+        }
         await loadState(true);
       } else if (info.method === 'supabase') {
         redirectToLogin();

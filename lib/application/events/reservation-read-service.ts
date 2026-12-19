@@ -20,11 +20,11 @@ export class ReservationReadService {
 
   constructor(repository: EventReadRepository, principal: Principal) {
     this.repository = repository;
-    this.principal = assertCanRead(principal);
+    this.principal = assertCanRead(principal, 'reservations.view');
   }
 
   async listReservations(input: unknown = {}): Promise<CursorPage<ReservationSummary>> {
-    assertCanRead(this.principal);
+    assertCanRead(this.principal, 'reservations.view');
     const parsed = parseInput(listReservationsInputSchema, input);
     const page = await this.repository.listReservations({
       limit: normalizePageSize(parsed.limit),
@@ -42,7 +42,7 @@ export class ReservationReadService {
    * apenas colunas seguras; admin autoriza a consulta das colunas sensíveis.
    */
   async getReservation(input: unknown): Promise<ReservationDetailSafe | ReservationDetailAuthorized> {
-    assertCanRead(this.principal);
+    assertCanRead(this.principal, 'reservations.view');
     const parsed = parseInput(getReservationInputSchema, input);
     const sensitive = canViewSensitiveReservation(this.principal);
     const detail = await this.repository.getReservation({

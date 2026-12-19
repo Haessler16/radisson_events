@@ -36,7 +36,7 @@ import {
 import { TableDeleteDialog } from '@/components/tables/table-delete-dialog';
 import { AssignDialog } from '@/components/tables/assign-dialog';
 import { ApiError, apiFetch } from '@/lib/client-api';
-import { hasPermission } from '@/lib/security/permissions';
+import { sessionHasPermission } from '@/lib/security/session-permissions';
 import { AccessDenied } from '@/components/ui/access-denied';
 import type {
   AssignReservationResultDTO,
@@ -163,8 +163,8 @@ export default function MesasClient() {
   const { data, session, loading, notify, actor } = useApp();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const canView = hasPermission(session?.role, 'tables.view');
-  const canManage = hasPermission(session?.role, 'tables.manage');
+  const canView = sessionHasPermission(session, 'tables.view');
+  const canManage = sessionHasPermission(session, 'tables.manage');
 
   const events = useMemo(
     () => operationalTableEvents(data?.events ?? []),
@@ -746,7 +746,7 @@ export default function MesasClient() {
             title="Nenhuma edição operacional disponível"
             description="As mesas pertencem a uma edição do período operacional atual. Ative uma edição em Eventos para começar."
             action={
-              hasPermission(session?.role, 'events.manage') ? (
+              sessionHasPermission(session, 'events.manage') ? (
                 <Link href="/eventos" className="btn-primary">
                   Ir para Eventos
                 </Link>
