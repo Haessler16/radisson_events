@@ -99,6 +99,18 @@ export function authorizationFailure(
   return null;
 }
 
+/**
+ * Bloqueio de primeiro acesso: enquanto `mustChangePassword` sigue activo,
+ * toda ruta normal queda cerrada salvo las excepciones explícitas de sesión,
+ * contraseña y finalización. MCP aplica la misma regla al resolver acceso.
+ */
+export function passwordChangeRequired(
+  identity: RequestIdentity | null,
+  options: Pick<RouteOptions, 'skipPasswordChangeGate'> = {},
+): boolean {
+  return Boolean(identity?.mustChangePassword && !options.skipPasswordChangeGate);
+}
+
 export function json(data: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json; charset=utf-8');
@@ -174,7 +186,7 @@ async function authorize(request: Request, options: RouteOptions, requestId: str
 
   // Primeiro acesso/troca obrigatória: bloqueia operação normal até o usuário
   // definir a própria senha. Só rotas explícitas de sessão/senha passam.
-  if (identity?.mustChangePassword && !options.skipPasswordChangeGate) {
+  if (passwordChangeRequired(identity, options)) {
     securityLog('authz.denied', {
       requestId,
       reason: 'password_change_required',
@@ -228,7 +240,17 @@ export async function handleRoute(
         });
       }
       const body: Record<string, unknown> = { error: error.message, requestId };
-      if (error.publicDetails && error.details) body.details = error.details;
+      if (error.publicDetails && error.details) {
+        body.details = error.details;
+        if (
+          typeof error.details === 'object' &&
+          error.details !== null &&
+          'code' in error.details &&
+          typeof (error.details as { code?: unknown }).code === 'string'
+        ) {
+          body.code = (error.details as { code: string }).code;
+        }
+      }
       const headers: Record<string, string> = { 'x-request-id': requestId };
       if (error.status === 429 && error.details && typeof error.details === 'object') {
         const retryAfter = (error.details as { retryAfterSeconds?: number }).retryAfterSeconds;

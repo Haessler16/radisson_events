@@ -12,10 +12,18 @@ import {
 import { ErrorBanner } from '@/components/ui/feedback';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 
-export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword: boolean }) {
+export function PasswordChangeForm({
+  mustChangePassword,
+  recoveryPending = false,
+}: {
+  mustChangePassword: boolean;
+  recoveryPending?: boolean;
+}) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [recovery, setRecovery] = useState(mustChangePassword && recoveryPending);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
@@ -27,9 +35,51 @@ export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword:
     csrfReady.current = refreshCsrfCookie().catch(() => undefined);
   }, []);
 
+  async function ensureCsrf(): Promise<void> {
+    await csrfReady.current;
+    if (!hasClientCsrfCookie()) {
+      await refreshCsrfCookie().catch(() => undefined);
+    }
+  }
+
+  async function finalizeRecovery() {
+    setError('');
+    setSessionExpired(false);
+    setBusy(true);
+    try {
+      await ensureCsrf();
+      await apiFetch('/api/account/password/complete', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setDone(true);
+      window.location.href = '/dashboard';
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 401) {
+        setSessionExpired(true);
+        setError(
+          'Sua sessão expirou. Entre novamente com a nova senha; o processo continuará de onde parou.',
+        );
+        return;
+      }
+      setError(
+        requestError instanceof ApiError
+          ? requestError.message
+          : 'Não foi possível finalizar a troca de senha.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (recovery) {
+      await finalizeRecovery();
+      return;
+    }
     setError('');
+    setSessionExpired(false);
     if (newPassword.length < 8) {
       setError('A nova senha deve ter ao menos 8 caracteres.');
       return;
@@ -44,10 +94,7 @@ export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword:
     }
     setBusy(true);
     try {
-      await csrfReady.current;
-      if (!hasClientCsrfCookie()) {
-        await refreshCsrfCookie().catch(() => undefined);
-      }
+      await ensureCsrf();
       await apiFetch('/api/account/password', {
         method: 'POST',
         body: JSON.stringify({ currentPassword, newPassword }),
@@ -61,11 +108,31 @@ export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword:
         setConfirmPassword('');
       }
     } catch (requestError) {
-      setError(
+      const pendingCode =
         requestError instanceof ApiError
-          ? requestError.message
-          : 'Não foi possível alterar a senha.',
-      );
+          ? (requestError.code ??
+            (requestError.details &&
+            typeof requestError.details === 'object' &&
+            'code' in requestError.details &&
+            typeof (requestError.details as { code?: unknown }).code === 'string'
+              ? (requestError.details as { code: string }).code
+              : null))
+          : null;
+      if (requestError instanceof ApiError && pendingCode === 'PASSWORD_CHANGE_PENDING') {
+        // La contraseña ya quedó guardada en Auth. Se muestra el reintento de
+        // finalización sin volver a pedir la contraseña anterior.
+        setRecovery(true);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setError(requestError.message);
+      } else {
+        setError(
+          requestError instanceof ApiError
+            ? requestError.message
+            : 'Não foi possível alterar a senha.',
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -94,60 +161,74 @@ export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword:
           <KeyRound size={19} />
         </span>
         <h1 className="text-xl font-semibold mt-5">
-          {mustChangePassword ? 'Defina sua nova senha' : 'Alterar senha'}
+          {recovery
+            ? 'Finalizar troca de senha'
+            : mustChangePassword
+              ? 'Defina sua nova senha'
+              : 'Alterar senha'}
         </h1>
         <p className="text-xs text-muted mt-2 leading-relaxed">
-          {mustChangePassword
-            ? 'Este é seu primeiro acesso com senha temporária. Escolha uma senha própria para continuar.'
-            : 'Informe sua senha atual e escolha uma nova senha com pelo menos 8 caracteres.'}
+          {recovery
+            ? 'Sua nova senha já foi salva no Supabase Auth. Falta apenas liberar seu acesso no sistema; você não precisa informar a senha anterior.'
+            : mustChangePassword
+              ? 'Este é seu primeiro acesso com senha temporária. Escolha uma senha própria para continuar.'
+              : 'Informe sua senha atual e escolha uma nova senha com pelo menos 8 caracteres.'}
         </p>
 
-        <label className="text-xs font-semibold block mt-6 mb-2" htmlFor="current-password">
-          Senha atual
-        </label>
-        <input
-          id="current-password"
-          type="password"
-          autoComplete="current-password"
-          className="field"
-          value={currentPassword}
-          onChange={(event) => setCurrentPassword(event.target.value)}
-          required
-          disabled={busy}
-        />
+        {!recovery && (
+          <>
+            <label className="text-xs font-semibold block mt-6 mb-2" htmlFor="current-password">
+              Senha atual
+            </label>
+            <input
+              id="current-password"
+              type="password"
+              autoComplete="current-password"
+              className="field"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              required
+              disabled={busy}
+            />
 
-        <label className="text-xs font-semibold block mt-4 mb-2" htmlFor="new-password">
-          Nova senha
-        </label>
-        <input
-          id="new-password"
-          type="password"
-          autoComplete="new-password"
-          className="field"
-          value={newPassword}
-          onChange={(event) => setNewPassword(event.target.value)}
-          minLength={8}
-          required
-          disabled={busy}
-        />
+            <label className="text-xs font-semibold block mt-4 mb-2" htmlFor="new-password">
+              Nova senha
+            </label>
+            <input
+              id="new-password"
+              type="password"
+              autoComplete="new-password"
+              className="field"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              minLength={8}
+              required
+              disabled={busy}
+            />
 
-        <label className="text-xs font-semibold block mt-4 mb-2" htmlFor="confirm-password">
-          Confirmar nova senha
-        </label>
-        <input
-          id="confirm-password"
-          type="password"
-          autoComplete="new-password"
-          className="field"
-          value={confirmPassword}
-          onChange={(event) => setConfirmPassword(event.target.value)}
-          minLength={8}
-          required
-          disabled={busy}
-        />
+            <label className="text-xs font-semibold block mt-4 mb-2" htmlFor="confirm-password">
+              Confirmar nova senha
+            </label>
+            <input
+              id="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              className="field"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              minLength={8}
+              required
+              disabled={busy}
+            />
+          </>
+        )}
 
         {error && (
-          <ErrorBanner className="mt-4" title="Não foi possível alterar a senha" message={error} />
+          <ErrorBanner
+            className="mt-4"
+            title={recovery ? 'Falta finalizar a troca de senha' : 'Não foi possível alterar a senha'}
+            message={error}
+          />
         )}
         {done && !mustChangePassword && (
           <p className="mt-4 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
@@ -155,15 +236,28 @@ export function PasswordChangeForm({ mustChangePassword }: { mustChangePassword:
           </p>
         )}
 
-        <button
-          type="submit"
-          className="btn-primary w-full mt-5 flex items-center justify-center gap-2"
-          disabled={busy}
-          aria-busy={busy}
-        >
-          {busy && <Loader2 size={18} className="animate-spin" />}
-          {busy ? 'Salvando...' : 'Salvar nova senha'}
-        </button>
+        {sessionExpired ? (
+          <Link
+            href="/login"
+            className="btn-primary w-full mt-5 flex items-center justify-center gap-2"
+          >
+            Iniciar sessão novamente
+          </Link>
+        ) : (
+          <button
+            type="submit"
+            className="btn-primary w-full mt-5 flex items-center justify-center gap-2"
+            disabled={busy}
+            aria-busy={busy}
+          >
+            {busy && <Loader2 size={18} className="animate-spin" />}
+            {busy
+              ? 'Salvando...'
+              : recovery
+                ? 'Finalizar troca de senha'
+                : 'Salvar nova senha'}
+          </button>
+        )}
 
         <div className="mt-4 flex items-center justify-between gap-3">
           {!mustChangePassword ? (

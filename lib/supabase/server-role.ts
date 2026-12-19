@@ -12,6 +12,7 @@ import {
   type Permission,
 } from '../security/permissions.ts';
 import { fetchMyAccess, type ResolvedAccess } from './access.ts';
+import { getAuthUser, hasPasswordChangePendingMarker } from './admin.ts';
 import { getSupabaseEnv, supabaseConfigured } from './env.ts';
 import { createClient } from './server.ts';
 
@@ -26,11 +27,7 @@ function demoAccess(): ResolvedAccess {
   });
 }
 
-/** Acesso resolvido para páginas server-side. */
-export async function getServerAccess(): Promise<ResolvedAccess | null> {
-  // Modo demonstração local (JSON): mesma regra de `getRequestIdentity`.
-  if (!supabaseConfigured()) return demoAccess();
-
+async function resolveServerAccess(): Promise<ResolvedAccess | null> {
   try {
     const cookieStore = await cookies();
     const supabase = createClient(cookieStore);
@@ -52,6 +49,41 @@ export async function getServerAccess(): Promise<ResolvedAccess | null> {
   } catch {
     return null;
   }
+}
+
+/** Acesso resolvido para páginas server-side. */
+export async function getServerAccess(): Promise<ResolvedAccess | null> {
+  // Modo demonstração local (JSON): mesma regra de `getRequestIdentity`.
+  if (!supabaseConfigured()) return demoAccess();
+  return resolveServerAccess();
+}
+
+/**
+ * Contexto da página `/alterar-senha`: además del acceso, detecta si Auth ya
+ * actualizó la contraseña y quedó pendiente el cierre en `user_roles`. Solo
+ * expone un booleano; la marca real vive en `app_metadata` server-only.
+ */
+export async function getServerPasswordChangeContext(): Promise<{
+  access: ResolvedAccess;
+  recoveryPending: boolean;
+} | null> {
+  if (!supabaseConfigured()) {
+    return { access: demoAccess(), recoveryPending: false };
+  }
+  const access = await resolveServerAccess();
+  if (!access) return null;
+  if (!access.mustChangePassword) return { access, recoveryPending: false };
+
+  let recoveryPending = false;
+  try {
+    const authUser = await getAuthUser(access.userId);
+    recoveryPending = hasPasswordChangePendingMarker(authUser);
+  } catch {
+    // Si la Admin API no está disponible no se ofrece recuperación; el flujo
+    // normal falla cerrado y no se concede ningún acceso.
+    recoveryPending = false;
+  }
+  return { access, recoveryPending };
 }
 
 /** Papel efetivo; mantido para compatibilidade com páginas antigas. */

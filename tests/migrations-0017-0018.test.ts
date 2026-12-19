@@ -58,8 +58,11 @@ test('migration 0017: administração de usuários, owner fixo, auditoria e regi
   assert.match(sql, /grant execute on function public\.admin_register_user\(uuid, text, boolean, uuid, text\) to service_role/i);
   assert.match(sql, /coalesce\(auth\.role\(\), ''\) not in \('service_role', ''\)/i);
 
-  // Troca de senha conclui pelo próprio usuário, exige sessão ativa.
+  // Troca de senha conclui pelo próprio usuário, exige sessão ativa e a marca
+  // server-only em app_metadata; sem ela não se pode limpar o próprio bloqueio.
   assert.match(sql, /function public\.complete_password_change\([\s\S]*?if not public\.is_active_user\(\) then/i);
+  assert.match(sql, /raw_app_meta_data->>'radisson_password_change_pending'/i);
+  assert.match(sql, /if not v_marker_pending then[\s\S]*?if v_must_change then[\s\S]*?Nenhuma alteração de senha pendente para finalizar/i);
   assert.match(sql, /where user_id = auth\.uid\(\)[\s\S]*?must_change_password = true/i);
 
   // Nenhuma tabela duplicada de usuários/auth é criada.

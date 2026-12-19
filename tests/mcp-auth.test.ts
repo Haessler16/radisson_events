@@ -264,6 +264,27 @@ test('auth: resolveAccess aplica permissões dinâmicas e rejeita senha temporá
   });
 });
 
+test('auth: usuário bloqueado por cambio obrigatório de senha não acessa MCP', async () => {
+  const keys = await makeKeys();
+  const token = await signToken(keys.privateKey, { sub: 'blocked-user' });
+  const blocked: McpAuthConfig = {
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    jwks: keys.jwks,
+    resolveAccess: async (userId) => ({
+      userId,
+      role: 'operator',
+      permissions: ['dashboard.view', 'reservations.view'] as readonly Permission[],
+      mustChangePassword: true,
+    }),
+  };
+
+  assert.deepEqual(await authenticateMcpRequest(bearerRequest(token), blocked), {
+    ok: false,
+    status: 401,
+  });
+});
+
 test('auth: AuthInfo plano forjado com permissions não eleva o Principal', () => {
   const forged = principalFromAuthInfo({
     token: 'forjado',

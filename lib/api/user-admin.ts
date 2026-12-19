@@ -22,14 +22,17 @@ import {
 } from '../security/permissions.ts';
 import { AppError } from '../security/errors.ts';
 import {
+  clearPasswordChangePendingMarker,
   createAuthUser,
   deleteAuthUser,
   getAdminAuthContext,
   getAuthUser,
+  hasPasswordChangePendingMarker,
   setAuthUserBanned,
   updateAuthUserPassword,
   verifyCurrentPassword,
 } from '../supabase/admin.ts';
+import { securityLog } from '../security/logging.ts';
 import {
   getServiceRoleConfig,
   getSupabasePublishableKey,
@@ -115,6 +118,17 @@ function requireIdentity(identity: RequestIdentity | null): {
       'Administração de usuários requer uma sessão Supabase ativa.',
       503,
     );
+  }
+  return { userId: identity.userId, accessToken: identity.accessToken };
+}
+
+/** Sessão do próprio usuário (nunca aceita userId vindo do cliente). */
+function requireSelfSession(identity: RequestIdentity | null): {
+  userId: string;
+  accessToken: string;
+} {
+  if (!identity?.userId || !identity.accessToken) {
+    throw new AppError('Sessão expirada ou inválida. Inicie sessão novamente.', 401);
   }
   return { userId: identity.userId, accessToken: identity.accessToken };
 }
@@ -340,12 +354,60 @@ export async function saveRolePermissions(
   return getRolePermissionsMatrix(identity);
 }
 
+const PASSWORD_CHANGE_PENDING_CODE = 'PASSWORD_CHANGE_PENDING';
+
+/**
+ * Auditoria append-only de falhas/recuperações do fluxo de senha. Nunca grava
+ * senhas, tokens nem mensagens internas do banco. Se o insert falhar (ex.: o
+ * próprio banco está fora), o evento continua no log estruturado do servidor.
+ */
+async function writePasswordAudit(
+  identity: RequestIdentity | null,
+  action: 'senha_alteracao_falha' | 'senha_alteracao_recuperada',
+  requestId: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  if (!identity?.userId || !identity.accessToken) return;
+  try {
+    await userRest(identity).insert(
+      'audit_logs',
+      {
+        entity_type: 'user_account',
+        entity_id: identity.userId,
+        action,
+        actor_user_id: identity.userId,
+        actor_label: 'Sessão Supabase',
+        request_id: requestId,
+        before_state: null,
+        after_state: null,
+        metadata,
+      },
+      'return=minimal',
+    );
+  } catch {
+    securityLog('auth.password_audit_failed', {
+      action,
+      userId: identity.userId,
+      requestId,
+    });
+  }
+}
+
+function passwordFailureStatus(error: unknown): 403 | 429 | 503 {
+  if (error instanceof AppError) {
+    if (error.status === 403 || error.status === 429 || error.status === 503) {
+      return error.status;
+    }
+  }
+  return 503;
+}
+
 export async function changeOwnPassword(
   identity: RequestIdentity | null,
   payload: UserPasswordChangePayload,
   requestId: string,
 ): Promise<void> {
-  const actor = requireIdentity(identity);
+  const actor = requireSelfSession(identity);
   const adminCtx = getAdminAuthContext();
   if (!adminCtx) {
     throw new AppError(
@@ -362,11 +424,169 @@ export async function changeOwnPassword(
   );
   if (!validCurrent) throw new AppError('Senha atual incorreta.', 400);
 
-  await updateAuthUserPassword(actor.userId, payload.newPassword);
-  await userRpc<Record<string, unknown>>(
-    identity,
-    'complete_password_change',
-    { p_request_id: requestId },
-    'Senha alterada, mas não foi possível concluir o registro. Tente novamente.',
-  );
+  // Solo el cambio obligatorio necesita recuperación posterior: la marca queda
+  // escrita atómicamente en Auth junto con la contraseña nueva y solo puede
+  // ser limpiada por el servidor tras completar el RPC en el banco.
+  const mandatoryChange = identity?.mustChangePassword === true;
+  await updateAuthUserPassword(actor.userId, payload.newPassword, {
+    passwordChangePending: mandatoryChange,
+  });
+
+  try {
+    await userRpc<Record<string, unknown>>(
+      identity,
+      'complete_password_change',
+      { p_request_id: requestId },
+      'Senha alterada, mas não foi possível concluir o registro. Tente novamente.',
+    );
+  } catch (error) {
+    const status = passwordFailureStatus(error);
+    securityLog('auth.password_completion_failed', {
+      userId: actor.userId,
+      requestId,
+      status,
+      mandatoryChange,
+    });
+    await writePasswordAudit(identity, 'senha_alteracao_falha', requestId, {
+      stage: 'complete_password_change',
+      passwordChanged: true,
+      mandatoryChange,
+      recoverable: mandatoryChange,
+      failureStatus: status,
+    });
+
+    if (mandatoryChange) {
+      // No se revierte la contraseña: Auth ya la actualizó y la marca permite
+      // finalizar sin pedir la contraseña anterior.
+      throw new AppError(
+        'Sua senha foi atualizada, mas não foi possível concluir o registro. Use "Finalizar troca de senha" para tentar novamente; não é necessário informar a senha anterior.',
+        503,
+        { code: PASSWORD_CHANGE_PENDING_CODE },
+        true,
+      );
+    }
+    throw error;
+  }
+
+  if (mandatoryChange) {
+    try {
+      await clearPasswordChangePendingMarker(actor.userId);
+    } catch (error) {
+      // El RPC ya liberó el acceso en el banco. Una marca residual no bloquea
+      // al usuario y se limpia en la próxima finalización.
+      securityLog('auth.password_marker_clear_failed', {
+        userId: actor.userId,
+        requestId,
+        status: error instanceof AppError ? error.status : 502,
+      });
+    }
+  }
+}
+
+/**
+ * Finalización segura e idempotente de un cambio obligatorio ya aplicado en
+ * Auth. Solo usa la identidad de la sesión (`auth.uid()` en el RPC) y exige la
+ * marca server-only escrita atómicamente con la nueva contraseña; por eso un
+ * usuario con contraseña temporal no puede saltarse el cambio.
+ */
+export async function completeOwnPasswordChange(
+  identity: RequestIdentity | null,
+  requestId: string,
+): Promise<{ ok: true; changed: boolean }> {
+  const actor = requireSelfSession(identity);
+  const adminCtx = getAdminAuthContext();
+  if (!adminCtx) {
+    throw new AppError(
+      'Serviço de alteração de senha indisponível. Verifique a configuração do servidor.',
+      503,
+    );
+  }
+  const authUser = await getAuthUser(actor.userId);
+  if (!authUser) throw new AppError('Usuário não encontrado.', 404);
+
+  const markerPending = hasPasswordChangePendingMarker(authUser);
+  const mandatoryChange = identity?.mustChangePassword === true;
+
+  if (!mandatoryChange) {
+    if (markerPending) {
+      try {
+        await clearPasswordChangePendingMarker(actor.userId);
+      } catch (error) {
+        securityLog('auth.password_marker_clear_failed', {
+          userId: actor.userId,
+          requestId,
+          status: error instanceof AppError ? error.status : 502,
+        });
+      }
+    }
+    return { ok: true, changed: false };
+  }
+
+  if (!markerPending) {
+    securityLog('auth.password_completion_rejected', {
+      userId: actor.userId,
+      requestId,
+      reason: 'pending_marker_missing',
+    });
+    throw new AppError(
+      'Não há alteração de senha pendente para finalizar.',
+      409,
+      { code: 'PASSWORD_CHANGE_NOT_PENDING' },
+      true,
+    );
+  }
+
+  let result: Record<string, unknown>;
+  try {
+    result = await userRpc<Record<string, unknown>>(
+      identity,
+      'complete_password_change',
+      { p_request_id: requestId },
+      'Não foi possível concluir a troca de senha. Tente novamente.',
+    );
+    if (!result || result.ok !== true) {
+      throw new AppError('Não foi possível concluir a troca de senha. Tente novamente.', 503);
+    }
+  } catch (error) {
+    const status = passwordFailureStatus(error);
+    securityLog('auth.password_completion_retry_failed', {
+      userId: actor.userId,
+      requestId,
+      status,
+    });
+    await writePasswordAudit(identity, 'senha_alteracao_falha', requestId, {
+      stage: 'complete_password_change',
+      retry: true,
+      passwordChanged: true,
+      mandatoryChange: true,
+      recoverable: true,
+      failureStatus: status,
+    });
+    throw new AppError(
+      'Não foi possível concluir a troca de senha agora. Tente novamente; sua nova senha já está salva.',
+      status,
+      { code: PASSWORD_CHANGE_PENDING_CODE },
+      true,
+    );
+  }
+
+  const changed = result.changed === true;
+  try {
+    await clearPasswordChangePendingMarker(actor.userId);
+  } catch (error) {
+    securityLog('auth.password_marker_clear_failed', {
+      userId: actor.userId,
+      requestId,
+      status: error instanceof AppError ? error.status : 502,
+    });
+  }
+
+  if (changed) {
+    securityLog('auth.password_change_recovered', { userId: actor.userId, requestId });
+    await writePasswordAudit(identity, 'senha_alteracao_recuperada', requestId, {
+      stage: 'complete_password_change',
+    });
+  }
+
+  return { ok: true, changed };
 }

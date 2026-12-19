@@ -143,20 +143,55 @@ export async function setAuthUserBanned(userId: string, banned: boolean): Promis
   });
 }
 
-/** Atualiza a senha de um usuário (o chamador valida quem pode fazer isso). */
+/**
+ * Marca server-only en `app_metadata` (no editable por el usuario, a diferencia
+ * de `user_metadata`) que se escribe atómicamente junto con la nueva contraseña
+ * en la Admin API. Permite recuperar la finalización si el RPC falla o la
+ * petición se interrumpe, sin volver a pedir la contraseña anterior.
+ */
+export const PASSWORD_CHANGE_PENDING_METADATA_KEY = 'radisson_password_change_pending';
+
+/** Actualiza la contraseña y, opcionalmente, marca la finalización pendiente. */
 export async function updateAuthUserPassword(
   userId: string,
   password: string,
+  options: { passwordChangePending?: boolean } = {},
 ): Promise<void> {
+  const ctx = getAdminAuthContext();
+  if (!ctx) adminUnavailable();
+  const body: Record<string, unknown> = { password };
+  if (options.passwordChangePending === true) {
+    body.app_metadata = { [PASSWORD_CHANGE_PENDING_METADATA_KEY]: true };
+  }
+  await adminRequest(ctx, `/users/${encodeURIComponent(userId)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+/** Limpia la marca de finalización pendiente (la Admin API fusiona metadata). */
+export async function clearPasswordChangePendingMarker(userId: string): Promise<void> {
   const ctx = getAdminAuthContext();
   if (!ctx) adminUnavailable();
   await adminRequest(ctx, `/users/${encodeURIComponent(userId)}`, {
     method: 'PUT',
-    body: { password },
+    body: {
+      app_metadata: { [PASSWORD_CHANGE_PENDING_METADATA_KEY]: null },
+    },
   });
 }
 
-export type AuthUserInfo = { id: string; email: string };
+export type AuthUserInfo = {
+  id: string;
+  email: string;
+  appMetadata: Record<string, unknown>;
+};
+
+export function hasPasswordChangePendingMarker(
+  user: Pick<AuthUserInfo, 'appMetadata'> | null | undefined,
+): boolean {
+  return user?.appMetadata?.[PASSWORD_CHANGE_PENDING_METADATA_KEY] === true;
+}
 
 export async function getAuthUser(userId: string): Promise<AuthUserInfo | null> {
   const ctx = getAdminAuthContext();
@@ -165,9 +200,18 @@ export async function getAuthUser(userId: string): Promise<AuthUserInfo | null> 
     method: 'GET',
   });
   try {
-    const data = (await response.json()) as { id?: unknown; email?: unknown };
+    const data = (await response.json()) as {
+      id?: unknown;
+      email?: unknown;
+      app_metadata?: unknown;
+    };
     if (typeof data.id !== 'string' || typeof data.email !== 'string') return null;
-    return { id: data.id, email: data.email };
+    const rawMetadata = data.app_metadata;
+    const appMetadata =
+      rawMetadata && typeof rawMetadata === 'object' && !Array.isArray(rawMetadata)
+        ? (rawMetadata as Record<string, unknown>)
+        : {};
+    return { id: data.id, email: data.email, appMetadata };
   } catch {
     return null;
   }

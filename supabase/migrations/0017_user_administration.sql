@@ -637,12 +637,43 @@ set search_path = public, pg_temp
 as $$
 declare
   v_changed integer := 0;
+  v_must_change boolean := false;
+  v_marker_pending boolean := false;
 begin
   if auth.uid() is null then
     raise exception 'Sessão necessária.' using errcode = '42501';
   end if;
   if not public.is_active_user() then
     raise exception 'Conta desativada ou sessão inválida.' using errcode = '42501';
+  end if;
+
+  -- A marca é gravada pela Admin API no mesmo PUT da nova senha em
+  -- `auth.users.raw_app_meta_data` (app_metadata, não editável pelo cliente).
+  -- Sem ela, um usuário com senha temporária não pode chamar este RPC
+  -- diretamente via PostgREST para remover o próprio bloqueio.
+  select coalesce(
+    u.raw_app_meta_data->>'radisson_password_change_pending' = 'true',
+    false
+  )
+    into v_marker_pending
+  from auth.users u
+  where u.id = auth.uid();
+
+  select coalesce(
+    (select r.must_change_password
+       from public.user_roles r
+      where r.user_id = auth.uid()
+      limit 1),
+    false
+  )
+    into v_must_change;
+
+  if not v_marker_pending then
+    if v_must_change then
+      raise exception 'Nenhuma alteração de senha pendente para finalizar.'
+        using errcode = '42501';
+    end if;
+    return jsonb_build_object('ok', true, 'changed', false);
   end if;
 
   perform set_config('app.audit_request_id', coalesce(p_request_id, ''), true);
