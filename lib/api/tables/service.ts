@@ -6,7 +6,7 @@
  * - JSON local (demonstração/testes): repositório com o mesmo contrato.
  */
 import { AppError } from '../../security/errors.ts';
-import { createPrincipal } from '../../application/access/principal.ts';
+import { createResolvedPrincipal } from '../../application/access/principal.ts';
 import { createTablesService, type TableService } from '../../application/tables/index.ts';
 import { JsonTablesRepository } from '../../store/json-tables-repository.ts';
 import { supabaseConfigured } from '../../supabase/env.ts';
@@ -16,11 +16,13 @@ import {
   getSupabaseUrl,
 } from '../../supabase/rest.ts';
 import { createSupabaseTablesRepository } from '../../supabase/tables-repository.ts';
-import type { AppRole } from '../../security/permissions.ts';
+import { permissionsFor, type AppRole, type Permission } from '../../security/permissions.ts';
 
 export type TablesServiceContext = {
   userId: string | null;
   role: AppRole;
+  /** Permissões efetivas resolvidas no servidor; ausente = matriz estática. */
+  permissions?: readonly Permission[];
   employeeId: string | null;
   sessionId: string;
 };
@@ -46,16 +48,21 @@ export async function resolveTablesService(
     });
     return createTablesService(
       repository,
-      createPrincipal({ userId: session.userId, role: context.role }),
+      createResolvedPrincipal({
+        userId: session.userId,
+        role: session.role,
+        permissions: session.permissions,
+      }),
     );
   }
 
   const repository = new JsonTablesRepository({
     actor: { userId: context.userId, employeeId: context.employeeId },
   });
-  const principal = createPrincipal({
+  const principal = createResolvedPrincipal({
     userId: context.userId ?? `local:${context.sessionId}`,
     role: context.role,
+    permissions: context.permissions ?? permissionsFor(context.role),
   });
   return createTablesService(repository, principal);
 }

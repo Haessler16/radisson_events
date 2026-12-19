@@ -1,6 +1,5 @@
 import { AccessDenied } from '@/components/ui/access-denied';
-import { hasPermission } from '@/lib/security/permissions';
-import { getServerRole } from '@/lib/supabase/server-role';
+import { accessHasPermission, getServerAccess } from '@/lib/supabase/server-role';
 import EventsClient from './events-client';
 
 export const dynamic = 'force-dynamic';
@@ -10,8 +9,8 @@ export const dynamic = 'force-dynamic';
  * (owner/admin). As rotas de escrita também repetem a checagem no servidor.
  */
 export default async function EventsPage() {
-  const role = await getServerRole();
-  if (!hasPermission(role, 'events.manage')) {
+  const access = await getServerAccess();
+  if (!accessHasPermission(access, 'events.manage')) {
     return (
       <AccessDenied
         title="Eventos restrito"

@@ -9,6 +9,13 @@ import { AppError } from "@/lib/security/errors";
 import { securityLog } from "@/lib/security/logging";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { hashKey } from "@/lib/security/request";
+import { fetchMyAccess } from "@/lib/supabase/access";
+import { getSupabaseEnv, supabaseConfigured } from "@/lib/supabase/env";
+import {
+  CSRF_COOKIE_NAME,
+  csrfCookieOptions,
+  csrfTokenForSession,
+} from "@/lib/auth";
 import type { LoginState } from "./types";
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -114,29 +121,75 @@ export async function signIn(
     return { error: "Usuário ou senha inválidos." };
   }
 
+  // Verifica no banco se a conta está ativa e obtém o acesso efetivo
+  // (matriz dinâmica + troca obrigatória de senha). Conta desativada ou
+  // banida não entra, mesmo com senha correta.
+  let access = null;
+  let authUser: { id: string } | null = null;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const { data: userData } = await supabase.auth.getUser();
+    authUser = userData.user ? { id: userData.user.id } : null;
+    if (supabaseConfigured() && authUser && sessionData.session?.access_token) {
+      const { supabaseUrl, supabaseKey } = getSupabaseEnv();
+      access = await fetchMyAccess(
+        supabaseUrl,
+        supabaseKey,
+        sessionData.session.access_token,
+        authUser.id,
+      );
+    }
+  } catch {
+    access = null;
+  }
+
+  if (!access || !authUser) {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // sessão sem acesso será encerrada de qualquer forma
+    }
+    securityLog("auth.login_denied_inactive", { account: accountHash });
+    return {
+      error: "Conta desativada ou sem acesso ao sistema. Procure o administrador.",
+    };
+  }
+
   securityLog("auth.login_succeeded", { account: accountHash });
+
+  // Cookie CSRF double-submit da sessão Supabase (mesmo sessionId usado por
+  // getRequestIdentity). Sem ele, a primeira troca de senha em /alterar-senha
+  // falharia no pipeline de API; /api/session também o reemite ao navegar
+  // diretamente para a página.
+  const forwardedProto = headerStore.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const secureCookie = isProduction() || forwardedProto === "https";
+  try {
+    cookieStore.set(
+      CSRF_COOKIE_NAME,
+      await csrfTokenForSession(authUser.id),
+      csrfCookieOptions(secureCookie),
+    );
+  } catch {
+    // A página /alterar-senha busca /api/session ao montar como fallback.
+    securityLog("auth.csrf_cookie_failed", { account: accountHash });
+  }
 
   // Trilha de auditoria (append-only): usuário autenticado que entrou.
   try {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      await supabase.from("audit_logs").insert({
-        entity_type: "session",
-        entity_id: user.id,
-        action: "login",
-        actor_user_id: user.id,
-        actor_label: "Sessão Supabase",
-        before_state: null,
-        after_state: null,
-        metadata: {},
-      });
-    }
+    await supabase.from("audit_logs").insert({
+      entity_type: "session",
+      entity_id: authUser.id,
+      action: "login",
+      actor_user_id: authUser.id,
+      actor_label: "Sessão Supabase",
+      before_state: null,
+      after_state: null,
+      metadata: {},
+    });
   } catch {
     // Falha ao auditar não impede o login, mas fica registrada no log do servidor.
     securityLog("auth.audit_failed", { action: "login" });
   }
 
-  redirect("/dashboard");
+  redirect(access.mustChangePassword ? "/alterar-senha" : "/dashboard");
 }

@@ -21,11 +21,11 @@ export class EventReadService {
 
   constructor(repository: EventReadRepository, principal: Principal) {
     this.repository = repository;
-    this.principal = assertCanRead(principal);
+    this.principal = assertCanRead(principal, 'events.view');
   }
 
   async listEventTypes(input: unknown = {}): Promise<CursorPage<EventTypeSummary>> {
-    assertCanRead(this.principal);
+    assertCanRead(this.principal, 'events.view');
     const parsed = parseInput(listEventTypesInputSchema, input);
     const page = await this.repository.listEventTypes({
       limit: normalizePageSize(parsed.limit),
@@ -35,7 +35,7 @@ export class EventReadService {
   }
 
   async listEventEditions(input: unknown = {}): Promise<CursorPage<EventEditionSummary>> {
-    assertCanRead(this.principal);
+    assertCanRead(this.principal, 'events.view');
     const parsed = parseInput(listEventEditionsInputSchema, input);
     const page = await this.repository.listEventEditions({
       limit: normalizePageSize(parsed.limit),
@@ -48,7 +48,7 @@ export class EventReadService {
   }
 
   async getEventEdition(input: unknown): Promise<EventEditionDetail> {
-    assertCanRead(this.principal);
+    assertCanRead(this.principal, 'events.view');
     const parsed = parseInput(getEventEditionInputSchema, input);
     const event = await this.repository.getEventEdition(parsed.eventId);
     if (!event) throw new EventReadError('NOT_FOUND');

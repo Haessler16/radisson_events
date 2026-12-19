@@ -12,10 +12,19 @@
  */
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { AuthInfo } from '@modelcontextprotocol/server';
-import { normalizePrincipal, type Principal } from '../application/access/principal.ts';
+import {
+  createResolvedPrincipal,
+  normalizePrincipal,
+  type Principal,
+} from '../application/access/principal.ts';
 import type { PrincipalRole } from '../application/events/authorization.ts';
 import { EventReadError } from '../application/events/errors.ts';
-import { isAppRole } from '../security/permissions.ts';
+import {
+  isAppRole,
+  permissionsFor,
+  type Permission,
+} from '../security/permissions.ts';
+import { fetchMyAccess, type ResolvedAccess } from '../supabase/access.ts';
 import {
   getSupabasePublishableKey,
   getSupabaseUrl,
@@ -25,7 +34,10 @@ export type McpAuthConfig = {
   issuer: string;
   audience: string;
   jwks: JWTVerifyGetKey;
-  resolveRole: (userId: string, token: string) => Promise<PrincipalRole>;
+  /** Resolução completa (sessão ativa + matriz dinâmica via get_my_access). */
+  resolveAccess?: (userId: string, token: string) => Promise<ResolvedAccess | null>;
+  /** Compatibilidade com testes/configurações antigas. */
+  resolveRole?: (userId: string, token: string) => Promise<PrincipalRole>;
 };
 
 export type McpAuthentication =
@@ -81,6 +93,9 @@ export function getMcpAuthConfig(): McpAuthConfig | null {
     issuer: `${url}/auth/v1`,
     audience: 'authenticated',
     jwks: jwksFor(`${url}/auth/v1/.well-known/jwks.json`),
+    resolveAccess: (userId, token) =>
+      fetchMyAccess(url, publishableKey, token, userId),
+    // Mantido para compatibilidade; `resolveAccess` tem precedência.
     resolveRole: (userId, token) =>
       resolveRoleFromUserRoles(url, publishableKey, userId, token),
   };
@@ -118,17 +133,44 @@ export async function authenticateMcpRequest(
       return { ok: false, status: 401 };
     }
 
-    const role = await config.resolveRole(userId, token);
-    return {
-      ok: true,
-      authInfo: {
-        token,
-        clientId: userId,
-        scopes: [role],
-        expiresAt: payload.exp,
-        extra: { userId, role },
+    let role: PrincipalRole;
+    let permissions: readonly Permission[];
+    let mustChangePassword = false;
+
+    if (config.resolveAccess) {
+      const access = await config.resolveAccess(userId, token);
+      if (!access || access.userId !== userId) {
+        return { ok: false, status: 401 };
+      }
+      // Senha temporária: o usuário só pode trocar a senha; MCP não opera.
+      if (access.mustChangePassword) {
+        return { ok: false, status: 401 };
+      }
+      role = access.role;
+      permissions = access.permissions;
+      mustChangePassword = access.mustChangePassword;
+    } else if (config.resolveRole) {
+      role = await config.resolveRole(userId, token);
+      if (!isAppRole(role)) role = 'operator';
+      permissions = permissionsFor(role);
+    } else {
+      return { ok: false, status: 401 };
+    }
+
+    const authInfo: AuthInfo = {
+      token,
+      clientId: userId,
+      scopes: [role],
+      expiresAt: payload.exp,
+      extra: {
+        userId,
+        role,
+        permissions: [...permissions],
+        mustChangePassword,
       },
     };
+    TRUSTED_AUTH_INFO.add(authInfo);
+    return { ok: true, authInfo };
   } catch {
     // Token inválido/expirado, JWKS indisponível ou claims inesperadas:
     // a resposta é sempre a mesma para não revelar a causa.
@@ -136,12 +178,38 @@ export async function authenticateMcpRequest(
   }
 }
 
+/**
+ * Marca os `AuthInfo` emitidos por `authenticateMcpRequest`. Permissões
+ * dinâmicas só são aceitas de um objeto criado aqui; um `AuthInfo` plano
+ * forjado com `extra.permissions` cai na matriz estática do papel.
+ */
+const TRUSTED_AUTH_INFO = new WeakSet<AuthInfo>();
+
 /** Converte o `AuthInfo` validado em `Principal` da camada de aplicação. */
 export function principalFromAuthInfo(authInfo?: AuthInfo): Principal {
-  const principal = normalizePrincipal({
-    userId: authInfo?.extra?.userId,
-    role: authInfo?.extra?.role,
-  });
+  if (!authInfo || typeof authInfo !== 'object') {
+    throw new EventReadError('AUTH_EXPIRED');
+  }
+  const extra = authInfo.extra;
+  const userId = typeof extra?.userId === 'string' ? extra.userId : '';
+  const role = extra?.role;
+  if (!userId || !isAppRole(role)) {
+    throw new EventReadError('AUTH_EXPIRED');
+  }
+  if (TRUSTED_AUTH_INFO.has(authInfo) && Array.isArray(extra?.permissions)) {
+    try {
+      return createResolvedPrincipal({
+        userId,
+        role,
+        permissions: extra.permissions.filter(
+          (item): item is Permission => typeof item === 'string',
+        ),
+      });
+    } catch {
+      throw new EventReadError('AUTH_EXPIRED');
+    }
+  }
+  const principal = normalizePrincipal({ userId, role });
   if (!principal) {
     throw new EventReadError('AUTH_EXPIRED');
   }

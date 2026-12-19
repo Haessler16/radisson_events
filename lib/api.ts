@@ -21,7 +21,7 @@ import {
 } from './security/request.ts';
 import type { RateLimitRule } from './security/rate-limit.ts';
 import { enforceRateLimit, rateLimitIdentifier } from './security/rate-limit.ts';
-import { hasPermission, type Permission } from './security/permissions.ts';
+import { hasPermission, permissionsFor, type Permission } from './security/permissions.ts';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -44,9 +44,28 @@ export type RouteOptions = {
    * alteram dados e podem não enviar Origin.
    */
   skipOriginCheck?: boolean;
+  /** Rotas necessárias antes da troca obrigatória de senha (sessão/senha). */
+  skipPasswordChangeGate?: boolean;
 };
 
 export type AuthorizationFailure = { status: 401 | 403; message: string };
+
+/** Permissões efetivas da identidade (lista dinâmica ou fallback estático). */
+export function identityPermissions(identity: RequestIdentity | null): Permission[] {
+  if (!identity) return [];
+  if (Array.isArray(identity.permissions)) return [...identity.permissions];
+  return permissionsFor(identity.role);
+}
+
+/** Permissão efetiva: usa a lista dinâmica quando resolvida; senão, matriz estática. */
+export function identityHasPermission(
+  identity: RequestIdentity | null,
+  permission: Permission,
+): boolean {
+  if (!identity) return false;
+  if (Array.isArray(identity.permissions)) return identity.permissions.includes(permission);
+  return hasPermission(identity.role, permission);
+}
 
 /**
  * Separa autenticação (401) de autorização (403). É pura para poder ser
@@ -70,7 +89,7 @@ export function authorizationFailure(
     };
   }
 
-  if (options.permission && !hasPermission(identity.role, options.permission)) {
+  if (options.permission && !identityHasPermission(identity, options.permission)) {
     return {
       status: 403,
       message: 'Você não tem permissão para executar esta operação.',
@@ -151,6 +170,22 @@ async function authorize(request: Request, options: RouteOptions, requestId: str
   if (failure?.status === 403) {
     securityLog('authz.denied', { requestId, reason: 'forbidden', path: new URL(request.url).pathname });
     throw new AppError(failure.message, 403);
+  }
+
+  // Primeiro acesso/troca obrigatória: bloqueia operação normal até o usuário
+  // definir a própria senha. Só rotas explícitas de sessão/senha passam.
+  if (identity?.mustChangePassword && !options.skipPasswordChangeGate) {
+    securityLog('authz.denied', {
+      requestId,
+      reason: 'password_change_required',
+      path: new URL(request.url).pathname,
+    });
+    throw new AppError(
+      'Defina uma nova senha antes de continuar.',
+      403,
+      { code: 'PASSWORD_CHANGE_REQUIRED' },
+      true,
+    );
   }
 
   if (options.rateLimit) {

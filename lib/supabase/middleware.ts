@@ -36,14 +36,21 @@ export async function updateSession(request: NextRequest, requestHeaders?: Heade
     },
   });
 
-  // Verifica/renova o token. `getSession()` não é usado no servidor.
+  // Verifica/renova o token. O token só é lido aqui para consultar o acesso
+  // efetivo (`get_my_access`) no middleware; nunca vai ao navegador.
   let user = null;
+  let accessToken: string | null = null;
   try {
     const { data } = await supabase.auth.getClaims();
     user = data?.claims ?? null;
+    if (user) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      accessToken = sessionData.session?.access_token ?? null;
+    }
   } catch {
     user = null;
+    accessToken = null;
   }
 
-  return { supabase, supabaseResponse, user };
+  return { supabase, supabaseResponse, user, accessToken };
 }

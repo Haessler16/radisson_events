@@ -9,7 +9,7 @@ export async function DELETE(
 ) {
   return handleRoute(
     request,
-    { auth: 'required', rateLimit: { bucket: 'payments:delete', limit: 30, windowSeconds: 60 } },
+    { auth: 'required', permission: 'reservations.manage', rateLimit: { bucket: 'payments:delete', limit: 30, windowSeconds: 60 } },
     async ({ actor }) => {
       const { id, paymentId } = await context.params;
       if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(paymentId)) {

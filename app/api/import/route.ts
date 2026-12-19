@@ -10,6 +10,7 @@ export async function POST(request: Request) {
     request,
     {
       auth: 'required',
+      permission: 'import.use',
       // Importações são operações caras e raras: janela longa e limite baixo.
       rateLimit: { bucket: 'import:commit', limit: 10, windowSeconds: 3600 },
     },

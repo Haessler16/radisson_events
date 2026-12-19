@@ -1,5 +1,6 @@
 import { createServerClient, parseCookieHeader } from "@supabase/ssr";
-import { isAppRole, type AppRole } from '../security/permissions.ts';
+import type { AppRole, Permission } from '../security/permissions.ts';
+import { fetchMyAccess } from "./access.ts";
 import { getSupabaseEnv, supabaseConfigured } from "./env.ts";
 
 export type RequestRole = AppRole;
@@ -8,45 +9,22 @@ export type RequestSession = {
   accessToken: string;
   userId: string;
   claims: Record<string, unknown>;
-  /** Papel lido de `public.user_roles`; sem registro = operator. */
+  /** Papel efetivo calculado no banco (`get_my_access`). */
   role: RequestRole;
+  /** Permissões dinâmicas efetivas do papel (matriz configurável). */
+  permissions: readonly Permission[];
+  /** Primeiro acesso com senha temporária: troca obrigatória antes de operar. */
+  mustChangePassword: boolean;
 };
-
-/**
- * Consulta o próprio papel com o token do usuário. RLS permite ler apenas a
- * linha do próprio `auth.uid()`. Qualquer falha falha fechado como operator.
- */
-async function fetchRequestRole(
-  supabaseUrl: string,
-  supabaseKey: string,
-  accessToken: string,
-  userId: string,
-): Promise<RequestRole> {
-  try {
-    const base = supabaseUrl.replace(/\/$/, '');
-    const response = await fetch(
-      `${base}/rest/v1/user_roles?select=role&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
-      {
-        headers: {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        cache: 'no-store',
-      },
-    );
-    if (!response.ok) return 'operator';
-    const rows = (await response.json()) as Array<{ role?: unknown }>;
-    const role = rows[0]?.role;
-    return isAppRole(role) ? role : 'operator';
-  } catch {
-    return 'operator';
-  }
-}
 
 /**
  * Cria um cliente Supabase a partir das cookies da request e valida a sessão
  * com getClaims(). Devolve o access token para que o store faça chamadas REST
  * como o usuário autenticado (RLS aplicado).
+ *
+ * O papel/permissões vêm de `public.get_my_access()` com o token do usuário.
+ * Conta desativada, banida, sem sessão ou qualquer falha retorna `null` (falha
+ * fechada).
  */
 export async function getRequestSession(request: Request): Promise<RequestSession | null> {
   if (!supabaseConfigured()) return null;
@@ -71,11 +49,21 @@ export async function getRequestSession(request: Request): Promise<RequestSessio
     if (sessionError || !sessionData.session) return null;
 
     const userId = sessionData.session.user.id;
+    const access = await fetchMyAccess(
+      supabaseUrl,
+      supabaseKey,
+      sessionData.session.access_token,
+      userId,
+    );
+    if (!access) return null;
+
     return {
       accessToken: sessionData.session.access_token,
       userId,
       claims: claimsData.claims as Record<string, unknown>,
-      role: await fetchRequestRole(supabaseUrl, supabaseKey, sessionData.session.access_token, userId),
+      role: access.role,
+      permissions: access.permissions,
+      mustChangePassword: access.mustChangePassword,
     };
   } catch {
     return null;

@@ -1,37 +1,68 @@
 /**
- * Papel do usuário em Server Components (páginas).
+ * Acesso efetivo em Server Components (páginas).
  *
- * Usa o cliente Supabase com as cookies do usuário (RLS select-own em
- * `user_roles`), exatamente como a resolução das rotas de API. Sem sessão ou
- * com falha na consulta, falha fechado como `operator` — o menor privilégio.
+ * Usa o cliente Supabase com as cookies do usuário e consulta
+ * `public.get_my_access()`, exatamente como as rotas de API. Sem sessão,
+ * conta desativada/banida ou falha, retorna `null` (falha fechada).
  */
 import { cookies } from 'next/headers';
-import { isAppRole, type AppRole } from '../security/permissions.ts';
-import { supabaseConfigured } from './env.ts';
+import {
+  ALL_PERMISSIONS,
+  type AppRole,
+  type Permission,
+} from '../security/permissions.ts';
+import { fetchMyAccess, type ResolvedAccess } from './access.ts';
+import { getSupabaseEnv, supabaseConfigured } from './env.ts';
 import { createClient } from './server.ts';
 
-export async function getServerRole(): Promise<AppRole> {
+export type { ResolvedAccess } from './access.ts';
+
+function demoAccess(): ResolvedAccess {
+  return Object.freeze({
+    userId: 'demo-local',
+    role: 'admin' as const,
+    permissions: Object.freeze([...ALL_PERMISSIONS]),
+    mustChangePassword: false,
+  });
+}
+
+/** Acesso resolvido para páginas server-side. */
+export async function getServerAccess(): Promise<ResolvedAccess | null> {
   // Modo demonstração local (JSON): mesma regra de `getRequestIdentity`.
-  if (!supabaseConfigured()) return 'admin';
+  if (!supabaseConfigured()) return demoAccess();
 
   try {
     const cookieStore = await cookies();
     const supabase = createClient(cookieStore);
-    const { data, error } = await supabase.auth.getClaims();
-    const claims = data?.claims as Record<string, unknown> | undefined;
+    const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+    const claims = claimsData?.claims as Record<string, unknown> | undefined;
     const userId = typeof claims?.sub === 'string' ? claims.sub : null;
-    if (error || !userId) return 'operator';
+    if (claimsError || !userId) return null;
 
-    const { data: rows, error: roleError } = await supabase
-      .from('user_roles')
-      .select('role')
-      .eq('user_id', userId)
-      .limit(1);
-    if (roleError) return 'operator';
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !sessionData.session) return null;
 
-    const role = (rows as Array<{ role?: unknown }> | null)?.[0]?.role;
-    return isAppRole(role) ? role : 'operator';
+    const { supabaseUrl, supabaseKey } = getSupabaseEnv();
+    return await fetchMyAccess(
+      supabaseUrl,
+      supabaseKey,
+      sessionData.session.access_token,
+      userId,
+    );
   } catch {
-    return 'operator';
+    return null;
   }
+}
+
+/** Papel efetivo; mantido para compatibilidade com páginas antigas. */
+export async function getServerRole(): Promise<AppRole> {
+  const access = await getServerAccess();
+  return access?.role ?? 'operator';
+}
+
+export function accessHasPermission(
+  access: ResolvedAccess | null,
+  permission: Permission,
+): boolean {
+  return Boolean(access && access.permissions.includes(permission));
 }

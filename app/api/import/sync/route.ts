@@ -60,6 +60,7 @@ export async function POST(request: Request) {
     request,
     {
       auth: 'required',
+      permission: 'import.use',
       rateLimit: { bucket: 'import:sync', limit: 20, windowSeconds: 3600 },
     },
     async ({ actor }) => {
