@@ -8,6 +8,7 @@ import {
   EVENT_STATUSES,
 } from '@/lib/domain/event-management';
 import { centsToInput, formatMoney, reaisToCents, totalForCounts } from '@/lib/domain/pricing';
+import { resolveEventIdentity } from '@/lib/ui/event-identity';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ErrorBanner } from '../ui/feedback';
@@ -77,6 +78,11 @@ export function EventEditionFormDialog({
   const [typeError, setTypeError] = useState('');
 
   const selectedType = eventTypes.find((type) => type.id === typeId) ?? initialType ?? null;
+  const identity = resolveEventIdentity({
+    eventTypeSlug: selectedType?.slug,
+    eventTypeName: selectedType?.name,
+    eventName: name,
+  });
   const yearNumber = Number(editionYear);
   const adultCents = reaisToCents(adultPrice);
   const childCents = reaisToCents(childPrice);
@@ -255,6 +261,25 @@ export function EventEditionFormDialog({
         </>
       }
     >
+      <div
+        className={`event-tone-${identity.key} event-card mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5`}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <span className="event-dot h-2 w-2 shrink-0 rounded-full" aria-hidden />
+          <span className="event-text font-semibold">{identity.label}</span>
+          <span className="event-chip inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium">
+            {selectedType?.name ?? 'Tipo não selecionado'}
+          </span>
+          {name.trim() && (
+            <span className="truncate text-[11px] text-muted">
+              {name.trim()}
+              {yearNumber ? ` ${yearNumber}` : ''}
+            </span>
+          )}
+        </div>
+        <span className="text-[10px] text-faint">{editing ? 'Editando edição' : 'Nova edição'}</span>
+      </div>
+
       <div className="mb-5 flex flex-wrap gap-1.5" aria-label="Etapas">
         {STEP_LABEL.map((label, index) => (
           <span

@@ -51,7 +51,8 @@ export function Drawer({
   const onCloseRef = useRef(onClose);
   const isPhone = useIsPhone();
   const [expanded, setExpanded] = useState(false);
-  const { fade, reduced } = useMotionPreset();
+  const { fade, drawer } = useMotionPreset();
+  const panelMotion = drawer(isPhone ? 'vertical' : 'horizontal');
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -97,18 +98,7 @@ export function Drawer({
     >
       <motion.aside
         ref={panelRef}
-        initial={
-          isPhone
-            ? { y: reduced ? 0 : 40, opacity: 0 }
-            : { x: reduced ? 0 : 28, opacity: 0 }
-        }
-        animate={{ x: 0, y: 0, opacity: 1 }}
-        exit={
-          isPhone
-            ? { y: reduced ? 0 : 28, opacity: 0 }
-            : { x: reduced ? 0 : 20, opacity: 0 }
-        }
-        transition={{ duration: reduced ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+        {...panelMotion}
         role="dialog"
         aria-modal={nonModal ? undefined : 'true'}
         aria-labelledby={labelledBy}

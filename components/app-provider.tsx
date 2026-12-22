@@ -11,13 +11,13 @@ import {
   type ReactNode,
 } from 'react';
 import { usePathname } from 'next/navigation';
-import { Loader2, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import type { Actor, DataSnapshot } from '@/lib/domain/types';
 import type { AppRole, Permission } from '@/lib/security/permissions';
 import { ApiError, apiFetch } from '@/lib/client-api';
 import { PinGate } from './pin-gate';
 import { Toasts, type ToastItem } from './toasts';
-import { ErrorBanner } from './ui/feedback';
+import { ErrorBanner, Spinner } from './ui/feedback';
 
 type SessionInfo = {
   required: boolean;
@@ -338,7 +338,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           <div className="text-2xl tracking-[.22em] font-light text-gold">RADISSON</div>
           <div className="eyebrow mt-2">CARREGANDO GESTÃO DE EVENTOS</div>
           <span className="mt-6 mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-surface-soft text-gold">
-            <Loader2 size={26} className="animate-spin" strokeWidth={1.8} />
+            <Spinner size={26} />
           </span>
         </div>
       </div>
@@ -369,7 +369,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             <div className="text-2xl tracking-[.22em] font-light text-gold">RADISSON</div>
             <div className="eyebrow mt-2">REDIRECIONANDO PARA O LOGIN</div>
             <span className="mt-5 mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-surface-soft text-gold">
-              <Loader2 size={22} className="animate-spin" strokeWidth={1.8} />
+              <Spinner size={22} />
             </span>
           </div>
         </div>

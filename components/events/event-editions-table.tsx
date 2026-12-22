@@ -2,6 +2,7 @@ import { Eye, Pencil } from 'lucide-react';
 import type { EventRecord, EventTypeRecord } from '@/lib/domain/types';
 import { editionYear, eventLabel } from '@/lib/domain/event-period';
 import { resolveEventTypeName } from '@/lib/domain/event-management';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
 import { formatMoney } from '@/lib/domain/pricing';
 import { EventStatusBadge } from './event-status-badge';
 
@@ -44,15 +45,28 @@ export function EventEditionsTable({
           </tr>
         </thead>
         <tbody>
-          {items.map((event) => (
-            <tr key={event.id} className="hover:bg-surface-raised">
+          {items.map((event) => {
+            const identity = resolveEventIdentityForEdition(event, eventTypes);
+            return (
+            <tr
+              key={event.id}
+              className={`event-tone-${identity.key} hover:bg-surface-raised`}
+            >
               <td>
-                <div className="font-semibold text-ink-soft">{eventLabel(event)}</div>
+                <div className="flex items-center gap-2 font-semibold text-ink-soft">
+                  <span className="event-dot h-2 w-2 shrink-0 rounded-full" aria-hidden />
+                  {eventLabel(event)}
+                </div>
                 <div className="text-[10px] text-faint mt-1">
                   {event.isCurrentPeriod ? 'No período operacional atual' : event.description || '—'}
                 </div>
               </td>
-              <td className="whitespace-nowrap">{resolveEventTypeName(event, eventTypes)}</td>
+              <td className="whitespace-nowrap">
+                <span className="event-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium">
+                  <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+                  {resolveEventTypeName(event, eventTypes)}
+                </span>
+              </td>
               <td className="whitespace-nowrap">{displayDate(event.eventDate)}</td>
               <td className="whitespace-nowrap">{editionYear(event) || '—'}</td>
               <td>
@@ -83,7 +97,8 @@ export function EventEditionsTable({
                 </div>
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

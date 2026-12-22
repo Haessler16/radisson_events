@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -32,6 +33,8 @@ import { DEFAULT_PAGE_SIZE, paginate } from '@/lib/domain/pagination';
 import { apiFetch } from '@/lib/client-api';
 import { sessionHasPermission } from '@/lib/security/session-permissions';
 import { buildReservationTableLookup } from '@/lib/ui/table-view-model';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
+import { useMotionPreset } from '@/lib/ui/motion';
 import type { TableMapDTO } from '@/lib/application/tables/dto';
 
 const STATUSES = [
@@ -44,6 +47,7 @@ const STATUSES = [
 
 function ReservationsContent() {
   const { data, session } = useApp();
+  const { layout } = useMotionPreset();
   const canViewTables = sessionHasPermission(session, 'tables.view');
   const canManageReservations = sessionHasPermission(session, 'reservations.manage');
   const canImport = sessionHasPermission(session, 'import.use');
@@ -294,27 +298,51 @@ function ReservationsContent() {
         <div
           role="tablist"
           aria-label="Período das reservas"
-          className="inline-flex rounded-[12px] border border-line-strong bg-surface p-1"
+          className="relative inline-flex rounded-[12px] border border-line-strong bg-surface p-1"
         >
           <button
             role="tab"
             aria-selected={!isHistorical}
-            className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
-              !isHistorical ? 'bg-gold text-on-accent font-semibold' : 'text-ink-soft hover:bg-surface-soft'
+            className={`relative flex items-center rounded-[9px] px-3 py-2 text-xs transition-colors ${
+              !isHistorical
+                ? 'text-on-accent font-semibold'
+                : 'text-ink-soft hover:bg-surface-soft'
             }`}
             onClick={() => changePeriod('current')}
           >
-            <CalendarDays size={14} /> Período atual
+            {!isHistorical && (
+              <motion.span
+                layoutId="reservations-period-indicator"
+                className="absolute inset-0 rounded-[9px] bg-gold"
+                transition={layout}
+                aria-hidden
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-1.5">
+              <CalendarDays size={14} /> Período atual
+            </span>
           </button>
           <button
             role="tab"
             aria-selected={isHistorical}
-            className={`flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs transition ${
-              isHistorical ? 'bg-gold text-on-accent font-semibold' : 'text-ink-soft hover:bg-surface-soft'
+            className={`relative flex items-center rounded-[9px] px-3 py-2 text-xs transition-colors ${
+              isHistorical
+                ? 'text-on-accent font-semibold'
+                : 'text-ink-soft hover:bg-surface-soft'
             }`}
             onClick={() => changePeriod('historical')}
           >
-            <History size={14} /> Histórico
+            {isHistorical && (
+              <motion.span
+                layoutId="reservations-period-indicator"
+                className="absolute inset-0 rounded-[9px] bg-gold"
+                transition={layout}
+                aria-hidden
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-1.5">
+              <History size={14} /> Histórico
+            </span>
           </button>
         </div>
 
@@ -364,28 +392,35 @@ function ReservationsContent() {
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           <button
-            className={`rounded-full border px-3 py-1.5 text-[11px] transition ${
+            aria-pressed={eventParam === 'all'}
+            className={`event-tone-neutral inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] transition ${
               eventParam === 'all'
-                ? 'border-gold bg-gold-soft text-ink font-semibold'
+                ? 'event-chip event-option-selected font-semibold'
                 : 'border-line-strong bg-surface text-ink-soft hover:bg-surface-soft'
             }`}
             onClick={() => changeEvent('all')}
           >
             Todos os eventos
           </button>
-          {periodEvents.map((event) => (
-            <button
-              key={event.id}
-              className={`rounded-full border px-3 py-1.5 text-[11px] transition ${
-                eventParam === event.id
-                  ? 'border-gold bg-gold-soft text-ink font-semibold'
-                  : 'border-line-strong bg-surface text-ink-soft hover:bg-surface-soft'
-              }`}
-              onClick={() => changeEvent(event.id)}
-            >
-              {eventLabel(event)}
-            </button>
-          ))}
+          {periodEvents.map((event) => {
+            const identity = resolveEventIdentityForEdition(event, data.eventTypes);
+            const selected = eventParam === event.id;
+            return (
+              <button
+                key={event.id}
+                aria-pressed={selected}
+                className={`event-tone-${identity.key} inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] transition ${
+                  selected
+                    ? 'event-chip event-option-selected font-semibold'
+                    : 'border-line-strong bg-surface text-ink-soft hover:bg-surface-soft'
+                }`}
+                onClick={() => changeEvent(event.id)}
+              >
+                <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+                {eventLabel(event)}
+              </button>
+            );
+          })}
           {periodEvents.length === 0 && (
             <span className="text-[11px] text-faint">
               {isHistorical

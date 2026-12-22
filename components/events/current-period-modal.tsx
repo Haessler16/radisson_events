@@ -12,6 +12,7 @@ import {
   eventLabel,
 } from '@/lib/domain/event-period';
 import type { EventRecord, EventStatus } from '@/lib/domain/types';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
 
 const STATUS_LABEL: Record<EventStatus, string> = {
   planning: 'Em planejamento',
@@ -163,11 +164,17 @@ export function CurrentPeriodModal({ onClose }: { onClose: () => void }) {
                   const isCurrent = initial.has(event.id);
                   const isSelected = selected.has(event.id);
                   const count = reservationCount.get(event.id) ?? 0;
+                  const identity = resolveEventIdentityForEdition(
+                    event,
+                    data?.eventTypes ?? [],
+                  );
                   return (
                     <label
                       key={event.id}
-                      className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
-                        isSelected ? 'border-gold bg-gold-soft' : 'border-line bg-surface'
+                      className={`event-tone-${identity.key} flex items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
+                        isSelected
+                          ? 'event-chip event-option-selected font-semibold'
+                          : 'border-line bg-surface'
                       } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
                     >
                       <input
@@ -176,11 +183,14 @@ export function CurrentPeriodModal({ onClose }: { onClose: () => void }) {
                         disabled={disabled}
                         onChange={() => toggle(event.id)}
                       />
+                      <span className="event-dot h-2 w-2 shrink-0 rounded-full" aria-hidden />
                       <span className="min-w-0 flex-1">
                         <span className="block text-xs font-semibold flex flex-wrap items-center gap-1.5">
                           {eventLabel(event)}
                           {isCurrent && (
-                            <span className="pill bg-surface text-gold">No período</span>
+                            <span className="event-chip pill rounded-full px-2 py-0.5 text-[10px]">
+                              No período
+                            </span>
                           )}
                         </span>
                         <span className="block text-[10px] text-faint mt-0.5">
@@ -219,11 +229,21 @@ export function CurrentPeriodModal({ onClose }: { onClose: () => void }) {
               <CalendarDays size={15} className="text-gold" /> Período atual passará a ser
             </div>
             <ul className="mt-2 space-y-1 text-xs text-ink-soft">
-              {chosen.map((event) => (
-                <li key={event.id} className="flex items-center gap-2">
-                  <Check size={12} className="text-gold" /> {eventLabel(event)}
-                </li>
-              ))}
+              {chosen.map((event) => {
+                const identity = resolveEventIdentityForEdition(
+                  event,
+                  data?.eventTypes ?? [],
+                );
+                return (
+                  <li
+                    key={event.id}
+                    className={`event-tone-${identity.key} flex items-center gap-2`}
+                  >
+                    <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+                    <Check size={12} className="event-accent" /> {eventLabel(event)}
+                  </li>
+                );
+              })}
             </ul>
           </div>
 

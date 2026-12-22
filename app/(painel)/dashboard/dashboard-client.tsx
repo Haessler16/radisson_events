@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -25,10 +26,13 @@ import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
 import { currentPeriodEvents, eventLabel } from '@/lib/domain/event-period';
 import { resolveEventType } from '@/lib/domain/analytics';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
+import { useMotionPreset } from '@/lib/ui/motion';
 import { sessionHasPermission } from '@/lib/security/session-permissions';
 
 export default function DashboardPage() {
   const { data, loading, session } = useApp();
+  const { staggerItem } = useMotionPreset();
   const canManageReservations = sessionHasPermission(session, 'reservations.manage');
   const canManageEvents = sessionHasPermission(session, 'events.manage');
   const canViewAnalytics = sessionHasPermission(session, 'analytics.view');
@@ -83,12 +87,13 @@ export default function DashboardPage() {
   }, [filtered]);
 
   const byEvent = useMemo(() => {
-    return currentEvents.map((event, index) => {
+    const eventTypes = data?.eventTypes ?? [];
+    return currentEvents.map((event) => {
       const rows = filtered.filter((reservation) => reservation.eventId === event.id);
       return {
         event,
-        type: resolveEventType(event, data?.eventTypes ?? []),
-        dotClass: index % 2 === 0 ? 'bg-gold' : 'bg-olive',
+        type: resolveEventType(event, eventTypes),
+        identity: resolveEventIdentityForEdition(event, eventTypes),
         count: rows.length,
         people: rows.reduce((sum, reservation) => sum + reservation.guestsTotal, 0),
         total: rows.reduce((sum, reservation) => sum + reservation.totalCents, 0),
@@ -187,11 +192,21 @@ export default function DashboardPage() {
       <div className="panel p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="eyebrow">PERÍODO OPERACIONAL</div>
-          <p className="text-xs text-muted mt-1">
-            {currentEvents.length > 0
-              ? `Atual: ${currentEvents.map(eventLabel).join(' · ')}`
-              : 'Nenhuma edição marcada no período atual.'}
-          </p>
+          {currentEvents.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {byEvent.map(({ event, identity }) => (
+                <span
+                  key={event.id}
+                  className={`event-chip event-tone-${identity.key} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium`}
+                >
+                  <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+                  {eventLabel(event)}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted mt-1">Nenhuma edição marcada no período atual.</p>
+          )}
         </div>
         {canManageEvents && (
           <button
@@ -274,18 +289,24 @@ export default function DashboardPage() {
             <span className="text-[10px] text-faint">Filtro atual</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {byEvent.map(({ event, type, dotClass, count, people, total, paid }) => (
-              <div key={event.id} className="rounded-xl p-4 bg-surface-soft">
+            {byEvent.map(({ event, type, identity, count, people, total, paid }, index) => (
+              <motion.div
+                key={event.id}
+                {...staggerItem(index)}
+                className={`event-card event-tone-${identity.key} card-interactive rounded-xl p-4`}
+              >
                 <div className="flex items-center gap-2 text-xs text-ink-soft">
-                  <span className={`w-2 h-2 rounded-full ${dotClass}`} aria-hidden />
+                  <span className="event-dot w-2 h-2 rounded-full" aria-hidden />
                   <span className="font-semibold">{eventLabel(event)}</span>
-                  <span className="text-faint">· {type.name}</span>
+                  <span className={`event-chip rounded-full px-2 py-0.5 text-[10px]`}>
+                    {type.name}
+                  </span>
                 </div>
                 <div className="text-2xl font-semibold mt-3">{count}</div>
                 <div className="text-[12px] text-muted">reservas · {people} pessoas</div>
                 <div className="font-semibold text-lg mt-4">{formatMoney(total)}</div>
                 <div className="text-[12px] text-muted">{formatMoney(paid)} recebidos</div>
-              </div>
+              </motion.div>
             ))}
           </div>
           <div className="mt-5 pt-4 border-t border-line">

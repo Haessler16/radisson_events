@@ -23,14 +23,19 @@
   --olive-soft: #f4f1e9;
   --danger: #b04a45;
   --danger-soft: #f7eee9;
-  --natal: #a75f50;
-  --natal-soft: #faf6f2;
-  --reveillon: #a4a88d;
+  --event-primary: #897653;
+  --event-soft: #f4f1e9;
+  --event-border: #ddd6c8;
+  --event-text: #4f4638;
   --overlay: rgba(31, 29, 24, 0.42);
   --shadow-panel: 0 12px 36px rgba(48, 43, 32, 0.045);
+  --motion-press: 90ms;
   --motion-fast: 150ms;
-  --motion-normal: 200ms;
-  --motion-slow: 280ms;
+  --motion-normal: 180ms;
+  --motion-drawer: 200ms;
+  --motion-modal: 220ms;
+  --motion-slow: 240ms;
+  --motion-stagger: 30ms;
 }
 
 .dark {
@@ -54,11 +59,133 @@
   --olive-soft: #302c23;
   --danger: #e18b83;
   --danger-soft: #3a2521;
-  --natal: #d99a8b;
-  --natal-soft: #2a1f1b;
-  --reveillon: #aeb19a;
+  --event-primary: #c0a77a;
+  --event-soft: #29261f;
+  --event-border: #4d463a;
+  --event-text: #c1baaa;
   --overlay: rgba(0, 0, 0, 0.64);
   --shadow-panel: 0 12px 36px rgba(0, 0, 0, 0.22);
+}
+
+/* Identidade visual por tipo de evento. Resolvida por slug/nome em
+   lib/ui/event-identity.ts; nunca por índice ou ID de edição. */
+.event-tone-natal {
+  --event-primary: #b94b50;
+  --event-soft: #fbf2f2;
+  --event-border: #e6bfc1;
+  --event-text: #7a252b;
+}
+
+.event-tone-reveillon {
+  --event-primary: #43866a;
+  --event-soft: #f1f7f4;
+  --event-border: #bfdccf;
+  --event-text: #245642;
+}
+
+.event-tone-neutral {
+  --event-primary: #897653;
+  --event-soft: #f4f1e9;
+  --event-border: #ddd6c8;
+  --event-text: #4f4638;
+}
+
+.dark .event-tone-natal {
+  --event-primary: #e39a9d;
+  --event-soft: #2d1b1c;
+  --event-border: #64383b;
+  --event-text: #f3bec0;
+}
+
+.dark .event-tone-reveillon {
+  --event-primary: #7fc4a6;
+  --event-soft: #182a23;
+  --event-border: #2f5648;
+  --event-text: #a9dec5;
+}
+
+.dark .event-tone-neutral {
+  --event-primary: #c0a77a;
+  --event-soft: #29261f;
+  --event-border: #4d463a;
+  --event-text: #c1baaa;
+}
+
+.event-chip {
+  border: 1px solid var(--event-border);
+  background: var(--event-soft);
+  color: var(--event-text);
+}
+
+.event-card {
+  border: 1px solid var(--event-border);
+  background: color-mix(in srgb, var(--event-soft) 78%, var(--surface));
+}
+
+.event-dot {
+  background: var(--event-primary);
+}
+
+.event-accent {
+  color: var(--event-primary);
+}
+
+.event-text {
+  color: var(--event-text);
+}
+
+.event-option-selected {
+  border-color: var(--event-primary);
+  background: var(--event-soft);
+  box-shadow: 0 0 0 1px var(--event-primary);
+}
+
+.card-interactive {
+  transition:
+    transform var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+@media (hover: hover) {
+  .card-interactive:hover {
+    transform: scale(1.015);
+  }
+}
+
+.card-interactive:active {
+  transform: scale(0.992);
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-soft);
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--surface) 62%, transparent),
+    transparent
+  );
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+  will-change: transform;
 }
 
 * {
@@ -132,7 +259,14 @@ button:disabled {
   border-radius: 11px;
   color: var(--muted);
   font-size: 13px;
-  transition: 0.2s;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-press) ease;
+}
+
+.nav-item:active {
+  transform: scale(0.995);
 }
 
 .nav-item:hover,
@@ -200,7 +334,12 @@ select.field {
   padding: 11px 16px;
   font-size: 13px;
   font-weight: 700;
-  transition: 0.2s;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
   border: 1px solid transparent;
   white-space: nowrap;
 }
@@ -210,6 +349,10 @@ select.field {
   transform: translateY(-1px);
 }
 
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .btn-quiet {
   border: 1px solid var(--line-strong);
   background: var(--surface);
@@ -217,13 +360,21 @@ select.field {
   padding: 10px 13px;
   font-size: 13px;
   color: var(--ink-soft);
-  transition: 0.15s;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
   white-space: nowrap;
 }
 
 .btn-quiet:hover:not(:disabled) {
   background: var(--surface-soft);
   border-color: var(--line-strong);
+}
+
+.btn-quiet:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn-danger {
@@ -234,12 +385,20 @@ select.field {
   padding: 11px 16px;
   font-size: 13px;
   font-weight: 700;
-  transition: 0.2s;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
   white-space: nowrap;
 }
 
 .btn-danger:hover:not(:disabled) {
-  filter: brightness(0.92);
+  background: color-mix(in srgb, var(--danger) 88%, #000);
+}
+
+.btn-danger:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 :where(.pill) {
@@ -304,6 +463,7 @@ tr:last-child td {
 
 .modal-backdrop {
   background: var(--overlay);
+  -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
 
@@ -387,6 +547,21 @@ summary::-webkit-details-marker {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+
+  .skeleton::after {
+    animation: none !important;
+    display: none;
+  }
+
+  .card-interactive:hover,
+  .card-interactive:active,
+  .nav-item:active,
+  .btn-primary:hover:not(:disabled),
+  .btn-primary:active:not(:disabled),
+  .btn-quiet:active:not(:disabled),
+  .btn-danger:active:not(:disabled) {
+    transform: none !important;
+  }
 }
 
 @media print {
@@ -412,9 +587,10 @@ summary::-webkit-details-marker {
     --olive-soft: #f4f1e9;
     --danger: #b04a45;
     --danger-soft: #f7eee9;
-    --natal: #a75f50;
-    --natal-soft: #faf6f2;
-    --reveillon: #a4a88d;
+    --event-primary: #897653;
+    --event-soft: #f4f1e9;
+    --event-border: #ddd6c8;
+    --event-text: #4f4638;
     --overlay: transparent;
     --shadow-panel: none;
   }

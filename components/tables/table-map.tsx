@@ -279,7 +279,7 @@ export function TableMap({
                     title={`Mesa ${table.tableNumber} · ${TABLE_TYPE_LABELS[table.tableType]} · ${table.occupancy.assignedPeople}/${table.capacity} · ${TABLE_STATUS_LABELS[table.occupancy.status]}${
                       canManage ? ' · Arraste para mover' : ''
                     }`}
-                    className={`relative flex flex-col items-center justify-center gap-0.5 border-2 bg-surface shadow-sm transition-[box-shadow,border-color,filter] hover:shadow-md focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 ${
+                    className={`relative flex flex-col items-center justify-center gap-0.5 border-2 bg-surface shadow-sm transition-[box-shadow,border-color] duration-150 ease-out motion-reduce:transition-none hover:shadow-md focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 ${
                       tableShapeClass(table.tableType)
                     } ${style.border} ${
                       selected

@@ -6,19 +6,8 @@ import type { ReservationView } from '@/lib/domain/types';
 import type { ReservationTableInfo } from '@/lib/ui/table-view-model';
 import { formatMoney } from '@/lib/domain/pricing';
 import { needsReview } from '@/lib/domain/flags';
+import { resolveEventIdentityFromReservation } from '@/lib/ui/event-identity';
 import { StatusPill } from '../ui/status-pill';
-
-/** Cores neutras alternadas por edição; não dependem do nome do evento. */
-const EVENT_PILL_TONES = [
-  'bg-danger-soft text-danger',
-  'bg-olive-soft text-olive',
-  'bg-gold-soft text-ink',
-] as const;
-
-function eventTone(eventSlug: string): string {
-  const sum = [...eventSlug].reduce((total, char) => total + char.charCodeAt(0), 0);
-  return EVENT_PILL_TONES[sum % EVENT_PILL_TONES.length];
-}
 
 export function ReservationTable({
   items,
@@ -64,6 +53,7 @@ export function ReservationTable({
               const tableInfo = showTableColumn
                 ? tableByReservation?.[reservation.id]
                 : undefined;
+              const eventIdentity = resolveEventIdentityFromReservation(reservation);
               return (
               <tr key={reservation.id} className="hover:bg-surface-raised">
                 <td>
@@ -86,7 +76,7 @@ export function ReservationTable({
                 </td>
                 <td>
                   <span
-                    className={`pill ${eventTone(reservation.eventSlug || reservation.eventName)}`}
+                    className={`pill event-chip event-tone-${eventIdentity.key}`}
                   >
                     {reservation.eventName}
                   </span>
