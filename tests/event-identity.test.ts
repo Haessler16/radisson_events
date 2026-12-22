@@ -9,6 +9,7 @@ import {
   resolveEventIdentityForType,
   resolveEventIdentityFromReservation,
 } from '../lib/ui/event-identity.ts';
+import { currentPeriodEvents } from '../lib/domain/event-period.ts';
 import type { EventRecord, EventTypeRecord } from '../lib/domain/types.ts';
 
 const NATAL_TYPE: EventTypeRecord = {
@@ -119,6 +120,52 @@ test('identidade de evento: usa tipo antes do nome da edição e nunca índice/I
     resolveEventIdentityFromReservation({ eventName: 'Confraternização', eventSlug: 'confra' }).key,
     'neutral',
   );
+});
+
+test('período atual: ordem estável por data/nome, independente da ordem do banco', () => {
+  const reveillon = edition({
+    id: 'reveillon-2026',
+    eventTypeId: REVEILLON_TYPE.id,
+    slug: 'reveillon-2026',
+    name: 'Réveillon',
+    eventDate: '2026-12-31',
+    editionYear: 2026,
+    isCurrentPeriod: true,
+  });
+  const natal = edition({
+    id: 'natal-2026',
+    eventTypeId: NATAL_TYPE.id,
+    slug: 'natal-2026',
+    name: 'Natal',
+    eventDate: '2026-12-24',
+    editionYear: 2026,
+    isCurrentPeriod: true,
+  });
+
+  // O banco pode devolver Réveillon antes de Natal (ex.: empate em created_at).
+  assert.deepEqual(
+    currentPeriodEvents([reveillon, natal]).map((event) => event.name),
+    ['Natal', 'Réveillon'],
+  );
+  assert.deepEqual(
+    currentPeriodEvents([
+      { ...reveillon, eventDate: '' },
+      { ...natal, eventDate: '' },
+    ]).map((event) => event.name),
+    ['Natal', 'Réveillon'],
+  );
+  // Edição sem data fica ao final, após as datadas.
+  assert.deepEqual(
+    currentPeriodEvents([
+      { ...reveillon, eventDate: '' },
+      natal,
+    ]).map((event) => event.name),
+    ['Natal', 'Réveillon'],
+  );
+  // Não altera o array original.
+  const original = [reveillon, natal];
+  currentPeriodEvents(original);
+  assert.deepEqual(original.map((event) => event.name), ['Réveillon', 'Natal']);
 });
 
 test('identidade de evento: paletas oficiais e contraste suficiente', () => {

@@ -28,12 +28,36 @@ export function eventLabel(event: Pick<EventRecord, 'name' | 'editionYear' | 'sl
 }
 
 /**
+ * Ordem estável de exibição das edições: data do evento mais próxima primeiro,
+ * sem data ao final e, em empate, nome em pt-BR (Natal antes de Réveillon).
+ * Não depende da ordem de retorno do banco (`created_at` ou empates).
+ */
+export function sortEventsForDisplay<T extends Pick<EventRecord, 'name' | 'eventDate' | 'editionYear'>>(
+  events: T[],
+): T[] {
+  return [...events].sort((a, b) => {
+    const aDate = a.eventDate || '';
+    const bDate = b.eventDate || '';
+    if (aDate !== bDate) {
+      if (!aDate) return 1;
+      if (!bDate) return -1;
+      return aDate < bDate ? -1 : 1;
+    }
+    const byName = a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+    if (byName !== 0) return byName;
+    return (a.editionYear ?? 0) - (b.editionYear ?? 0);
+  });
+}
+
+/**
  * Edições do período atual. `archived` nunca conta, mesmo com a flag ligada
  * por engano (a migration 0008 também impede esse estado no banco).
  */
 export function currentPeriodEvents(events: EventRecord[]): EventRecord[] {
-  return events.filter(
-    (event) => event.isCurrentPeriod === true && (event.status ?? 'open') !== 'archived',
+  return sortEventsForDisplay(
+    events.filter(
+      (event) => event.isCurrentPeriod === true && (event.status ?? 'open') !== 'archived',
+    ),
   );
 }
 
