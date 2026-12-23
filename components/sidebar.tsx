@@ -56,10 +56,23 @@ function pageTitle(pathname: string): string {
 }
 
 export function Sidebar({ children }: { children: ReactNode }) {
-  const { data, session, actorEmployeeId, setActorEmployeeId, refresh, refreshing, logout } =
+  const { data, session, actorEmployeeId, setActorEmployeeId, refresh, refreshing, logout, error } =
     useApp();
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isLocalDemo = session?.store === 'json';
+  const connectionLabel = error
+    ? 'Reconectando'
+    : session?.store === 'json'
+      ? 'Demonstração local'
+      : 'Sincronizado';
+  const connectionDot =
+    error || isLocalDemo ? 'bg-amber-500' : 'bg-emerald-500';
+  const connectionTitle = error
+    ? 'Falha ao atualizar os dados. Tentando reconectar automaticamente.'
+    : isLocalDemo
+      ? 'Dados salvos localmente neste ambiente de demonstração'
+      : 'Dados sincronizados automaticamente';
   const { files } = useSync();
   // Revisão pendente precisa ser visível fora da tela de sincronização.
   const pendingReview = files.filter((file) => file.status === 'review').length;
@@ -106,22 +119,13 @@ export function Sidebar({ children }: { children: ReactNode }) {
           );
         })}
       </nav>
-      <div className="mt-auto panel p-4 bg-surface-soft !shadow-none">
-        <div className="flex items-center gap-2 text-xs font-semibold">
-          <span
-            className={`h-2 w-2 rounded-full ${session?.store === 'supabase' ? 'bg-emerald-500' : 'bg-amber-500'
-              }`}
-          />
-          {session?.store === 'supabase' ? 'Supabase conectado' : 'Demonstração local'}
-        </div>
-        <p className="text-[11px] text-muted mt-1.5 leading-relaxed">
-          {session?.store === 'supabase'
-            ? 'Dados compartilhados entre os computadores, com sincronização automática.'
-            : 'Dados salvos localmente no servidor. Configure o Supabase para uso compartilhado em produção.'}
-        </p>
-        <div className="flex gap-1 mt-3" aria-hidden>
-          <span className="h-1.5 flex-1 rounded-full bg-gold" />
-          <span className="h-1.5 flex-1 rounded-full bg-olive" />
+      <div className="mt-auto px-2.5 pt-4 pb-1">
+        <div
+          className="flex items-center gap-2 text-[10px] font-medium tracking-wide text-faint"
+          title={connectionTitle}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${connectionDot}`} aria-hidden />
+          <span aria-live="polite">{connectionLabel}</span>
         </div>
       </div>
     </>
