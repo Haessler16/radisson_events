@@ -1,5 +1,26 @@
 import { AlertCircle, Loader2 } from 'lucide-react';
 
+export function Spinner({
+  size = 16,
+  className = '',
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <Loader2
+      size={size}
+      className={`animate-spin ${className}`}
+      strokeWidth={1.8}
+      aria-hidden
+    />
+  );
+}
+
+export function Skeleton({ className = '' }: { className?: string }) {
+  return <div className={`skeleton ${className}`} aria-hidden />;
+}
+
 export function LoadingState({
   label = 'Carregando...',
   className = '',
@@ -15,7 +36,7 @@ export function LoadingState({
       aria-busy="true"
     >
       <span className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-soft text-gold">
-        <Loader2 size={26} className="animate-spin" strokeWidth={1.8} />
+        <Spinner size={26} />
       </span>
       <span className="text-sm text-muted">{label}</span>
     </div>

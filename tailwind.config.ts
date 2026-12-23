@@ -25,8 +25,6 @@ const config: Config = {
         'on-accent': 'var(--on-accent)',
         olive: { DEFAULT: 'var(--olive)', soft: 'var(--olive-soft)' },
         danger: { DEFAULT: 'var(--danger)', soft: 'var(--danger-soft)' },
-        natal: { DEFAULT: 'var(--natal)', soft: 'var(--natal-soft)' },
-        reveillon: 'var(--reveillon)',
       },
       boxShadow: { soft: 'var(--shadow-panel)' },
     },

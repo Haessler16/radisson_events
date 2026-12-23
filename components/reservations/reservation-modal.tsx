@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   CalendarClock,
@@ -23,6 +24,8 @@ import {
   totalForCounts,
 } from '@/lib/domain/pricing';
 import { currentPeriodEvents, eventLabel } from '@/lib/domain/event-period';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
+import { useMotionPreset } from '@/lib/ui/motion';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -118,6 +121,7 @@ export function ReservationModal({
   onClose: () => void;
 }) {
   const { data, actorEmployeeId, mutate, notify } = useApp();
+  const { cardHover } = useMotionPreset();
   const editing = Boolean(reservation);
   const events = useMemo(() => data?.events ?? [], [data?.events]);
   // Só edição aberta aceita reserva. Edições em planejamento, encerradas ou
@@ -404,27 +408,40 @@ export function ReservationModal({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {selectableEvents.map((item) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    onClick={() => chooseEvent(item.id)}
-                    className={`rounded-xl p-3 border text-left transition ${
-                      eventId === item.id
-                        ? 'border-gold bg-surface-soft ring-1 ring-gold'
-                        : 'border-line hover:border-gold'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold flex items-center gap-1.5">
-                      <CalendarDays size={14} className="text-gold shrink-0" aria-hidden />
-                      {eventLabel(item)}
-                    </div>
-                    <div className="text-[10px] text-muted mt-1">
-                      {formatMoney(item.adultPriceCents)} / adulto ·{' '}
-                      {formatMoney(item.childPriceCents)} / criança
-                    </div>
-                  </button>
-                ))}
+                {selectableEvents.map((item) => {
+                  const identity = resolveEventIdentityForEdition(
+                    item,
+                    data?.eventTypes ?? [],
+                  );
+                  const selected = eventId === item.id;
+                  return (
+                    <motion.button
+                      type="button"
+                      key={item.id}
+                      onClick={() => chooseEvent(item.id)}
+                      {...cardHover}
+                      className={`card-interactive event-tone-${identity.key} rounded-xl p-3 border text-left ${
+                        selected
+                          ? 'event-option-selected'
+                          : 'border-line hover:border-[color:var(--event-primary)]'
+                      }`}
+                    >
+                      <div
+                        className={`text-sm font-semibold flex items-center gap-1.5 ${
+                          selected ? 'event-text' : ''
+                        }`}
+                      >
+                        <span className="event-dot h-2 w-2 shrink-0 rounded-full" aria-hidden />
+                        <CalendarDays size={14} className="event-accent shrink-0" aria-hidden />
+                        {eventLabel(item)}
+                      </div>
+                      <div className="text-[10px] text-muted mt-1 pl-3.5">
+                        {formatMoney(item.adultPriceCents)} / adulto ·{' '}
+                        {formatMoney(item.childPriceCents)} / criança
+                      </div>
+                    </motion.button>
+                  );
+                })}
               </div>
             )}
           </section>

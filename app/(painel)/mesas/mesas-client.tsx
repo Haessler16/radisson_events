@@ -22,7 +22,7 @@ import {
 import { useApp } from '@/components/app-provider';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ErrorBanner } from '@/components/ui/feedback';
+import { ErrorBanner, Skeleton } from '@/components/ui/feedback';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Modal } from '@/components/ui/modal';
 import { TableMap } from '@/components/tables/table-map';
@@ -92,10 +92,10 @@ function MesasSkeleton() {
   return (
     <div role="status" aria-live="polite" aria-busy="true" className="space-y-4">
       <span className="sr-only">Carregando mesas...</span>
-      <div className="h-16 animate-pulse rounded-2xl bg-surface-soft" />
-      <div className="h-20 animate-pulse rounded-2xl bg-surface-soft" />
-      <div className="h-14 animate-pulse rounded-2xl bg-surface-soft" />
-      <div className="h-[420px] animate-pulse rounded-2xl bg-surface-soft" />
+      <Skeleton className="h-16 rounded-2xl" />
+      <Skeleton className="h-20 rounded-2xl" />
+      <Skeleton className="h-14 rounded-2xl" />
+      <Skeleton className="h-[420px] rounded-2xl" />
     </div>
   );
 }

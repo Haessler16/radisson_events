@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { CalendarPlus, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 import type { EventTypeRecord } from '@/lib/domain/types';
 import { slugifyEventName } from '@/lib/domain/event-management';
+import { resolveEventIdentity } from '@/lib/ui/event-identity';
 import { useApp } from '../app-provider';
 import { Modal } from '../ui/modal';
 import { ErrorBanner } from '../ui/feedback';
@@ -29,6 +30,13 @@ export function EventTypeFormDialog({
   const [error, setError] = useState('');
 
   const slugPreview = useMemo(() => slugifyEventName(name || 'tipo-de-evento'), [name]);
+  const identity = resolveEventIdentity({
+    eventTypeName: name,
+    eventTypeSlug: slugPreview,
+  });
+  const createdIdentity = created
+    ? resolveEventIdentity({ eventTypeName: created.name, eventTypeSlug: created.slug })
+    : identity;
 
   async function submit() {
     setError('');
@@ -115,11 +123,17 @@ export function EventTypeFormDialog({
       }
     >
       {step === 'created' && created ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+        <div
+          className={`event-tone-${createdIdentity.key} event-card rounded-xl p-4 text-sm`}
+        >
           <div className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 size={17} /> {created.name} criado
+            <span className="event-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold">
+              <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+              {createdIdentity.label}
+            </span>
+            <CheckCircle2 size={17} className="event-accent" /> {created.name} criado
           </div>
-          <p className="mt-1 text-xs leading-relaxed">
+          <p className="mt-1 text-xs leading-relaxed text-ink-soft">
             Você pode criar a primeira edição agora ou fazer isso depois em “Nova edição”.
           </p>
         </div>
@@ -160,11 +174,18 @@ export function EventTypeFormDialog({
               maxLength={2000}
             />
           </div>
-          <div className="rounded-xl border border-line bg-surface-soft px-3 py-2.5 text-[11px] text-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles size={12} className="text-gold" /> Identificador gerado automaticamente
+          <div
+            className={`event-tone-${identity.key} event-card rounded-xl px-3 py-2.5 text-[11px]`}
+          >
+            <span className="flex flex-wrap items-center gap-1.5 text-muted">
+              <Sparkles size={12} className="event-accent" />{' '}
+              <span className="event-text font-semibold">{identity.label}</span> · Identificador
+              gerado automaticamente
             </span>
-            <div className="mt-1 font-mono text-[11px] text-ink-soft">{slugPreview}</div>
+            <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-ink-soft">
+              <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+              {slugPreview}
+            </div>
           </div>
           {error && <ErrorBanner title="Não foi possível salvar" message={error} />}
         </form>

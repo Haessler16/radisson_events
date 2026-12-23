@@ -8,6 +8,7 @@ import {
   EVENT_STATUSES,
 } from '@/lib/domain/event-management';
 import { computeEditionMetrics, resolveEventType } from '@/lib/domain/analytics';
+import { resolveEventIdentityForEdition } from '@/lib/ui/event-identity';
 import { currentPeriodEvents } from '@/lib/domain/event-period';
 import { formatMoney } from '@/lib/domain/pricing';
 import { LAST_CURRENT_EDITION_MESSAGE } from '@/lib/domain/event-status';
@@ -54,6 +55,7 @@ export function EventEditionDetails({
     snapshots: data.metricSnapshots,
   });
   const type = resolveEventType(edition, data.eventTypes);
+  const identity = resolveEventIdentityForEdition(edition, data.eventTypes);
   const currentIds = currentPeriodEvents(data.events).map((event) => event.id);
   const isCurrent = currentIds.includes(edition.id);
   const rawReservations = data.reservations.filter(
@@ -160,12 +162,17 @@ export function EventEditionDetails({
         }
       >
         <div className="space-y-5">
-          <section className="rounded-xl border border-line bg-surface-soft p-4">
+          <section
+            className={`event-tone-${identity.key} event-card rounded-xl p-4`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="eyebrow">IDENTIFICAÇÃO</div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-sm font-semibold">
-                  {type.name}
+                  <span className="event-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold">
+                    <span className="event-dot h-1.5 w-1.5 rounded-full" aria-hidden />
+                    {type.name}
+                  </span>
                   <EventStatusBadge status={status} />
                   {isCurrent && (
                     <span className="pill bg-surface text-gold border border-gold">Período atual</span>

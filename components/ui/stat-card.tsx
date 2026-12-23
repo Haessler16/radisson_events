@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react';
+import { AnimatedNumber } from './animated-number';
 
 export function StatCard({
   label,
@@ -28,7 +29,9 @@ export function StatCard({
           <Icon size={16} />
         </span>
       </div>
-      <div className="stat-number mt-3 break-words">{value}</div>
+      <div className="stat-number mt-3 break-words">
+        <AnimatedNumber value={value} />
+      </div>
       <div className="text-[12px] text-faint mt-2 leading-relaxed">{sub}</div>
     </div>
   );
