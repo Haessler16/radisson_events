@@ -17,6 +17,7 @@ export { TableReadService } from './table-read-service.ts';
 export {
   assignReservationInputSchema,
   checkInReservationInputSchema,
+  checkOutReservationInputSchema,
   createTableInputSchema,
   createTablesBulkInputSchema,
   deleteTablesInputSchema,
@@ -26,6 +27,7 @@ export {
   listTableAssignmentsInputSchema,
   listTablesInputSchema,
   parseInput,
+  reopenCheckoutInputSchema,
   renumberTablesInputSchema,
   saveLayoutInputSchema,
   setTableActiveInputSchema,

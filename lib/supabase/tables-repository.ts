@@ -21,9 +21,13 @@ import type {
   AssignmentListQuery,
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
+  CheckOutRepositoryResult,
+  CheckOutReservationRepositoryInput,
   CreateTableRepositoryInput,
   CreateTablesBulkRepositoryInput,
   DeleteTablesRepositoryInput,
+  ReopenCheckoutRepositoryInput,
+  ReopenCheckoutRepositoryResult,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
   SaveLayoutRepositoryInput,
@@ -52,7 +56,7 @@ export type TablesRestClient = {
 const TABLE_COLUMNS =
   'id,event_id,table_number,table_type,capacity,position_x,position_y,rotation,active,created_at,updated_at';
 const ASSIGNMENT_COLUMNS =
-  'id,event_id,event_table_id,reservation_id,assigned_at,assigned_by_employee_id,assigned_by_user_id,checked_in_at,checked_in_by_employee_id,checked_in_by_user_id';
+  'id,event_id,event_table_id,reservation_id,assigned_at,assigned_by_employee_id,assigned_by_user_id,checked_in_at,checked_in_by_employee_id,checked_in_by_user_id,checked_out_at,checked_out_by_employee_id,checked_out_by_user_id';
 const RESERVATION_COLUMNS =
   'id,event_id,guest_name,booking_code,adults_count,children_count,courtesy_count,waitlist,canceled_at';
 
@@ -101,6 +105,9 @@ function toAssignment(row: Row): TableAssignmentRecord {
     checkedInAt: nullableStr(row.checked_in_at),
     checkedInByEmployeeId: nullableStr(row.checked_in_by_employee_id),
     checkedInByUserId: nullableStr(row.checked_in_by_user_id),
+    checkedOutAt: nullableStr(row.checked_out_at),
+    checkedOutByEmployeeId: nullableStr(row.checked_out_by_employee_id),
+    checkedOutByUserId: nullableStr(row.checked_out_by_user_id),
   };
 }
 
@@ -363,6 +370,31 @@ export class SupabaseTablesRepository implements TablesRepository {
     });
     const assignment = await this.parseAssignmentResult(result);
     return { assignment, alreadyCheckedIn: result.alreadyCheckedIn === true };
+  }
+
+  async checkOutReservation(
+    input: CheckOutReservationRepositoryInput,
+  ): Promise<CheckOutRepositoryResult> {
+    const result = await this.callRpc('check_out_table_reservation', {
+      p_reservation_id: input.reservationId,
+      p_event_id: input.eventId,
+      p_request_id: input.requestId,
+    });
+    const assignment = await this.parseAssignmentResult(result);
+    return { assignment, alreadyCheckedOut: result.alreadyCheckedOut === true };
+  }
+
+  async reopenCheckout(
+    input: ReopenCheckoutRepositoryInput,
+  ): Promise<ReopenCheckoutRepositoryResult> {
+    const result = await this.callRpc('reopen_table_reservation_checkout', {
+      p_reservation_id: input.reservationId,
+      p_event_id: input.eventId,
+      p_reason: input.reason,
+      p_request_id: input.requestId,
+    });
+    const assignment = await this.parseAssignmentResult(result);
+    return { assignment };
   }
 
   private parseTableResult(result: Record<string, unknown>): EventTableRecord {

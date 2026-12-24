@@ -18,8 +18,8 @@ const tableType = z.enum(['two', 'four', 'large']);
 const capacity = z
   .number()
   .int()
-  .refine((value) => value === 2 || value === 4 || value === 6 || value === 8, {
-    message: 'Capacidade deve ser 2, 4, 6 ou 8.',
+  .refine((value) => value === 2 || value === 4 || value === 6 || value === 8 || value === 10, {
+    message: 'Capacidade deve ser 2, 4, 6, 8 ou 10.',
   });
 
 export const listTablesQuerySchema = z

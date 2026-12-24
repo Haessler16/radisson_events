@@ -15,6 +15,7 @@ import {
 import {
   isReservationAssignable,
   reservationPeople,
+  tableArrivalStatus,
   tableOccupancy,
   type EventTableRecord,
   type TableReservationOccupancy,
@@ -22,6 +23,8 @@ import {
 import type {
   AssignReservationResultDTO,
   CheckInReservationResultDTO,
+  CheckOutReservationResultDTO,
+  ReopenCheckoutResultDTO,
   TableAssignmentDTO,
   TableDTO,
   TableDeleteResultDTO,
@@ -35,6 +38,7 @@ import type { TableAssignmentReadModel, TablesRepository } from './ports.ts';
 import {
   assignReservationInputSchema,
   checkInReservationInputSchema,
+  checkOutReservationInputSchema,
   createTableInputSchema,
   createTablesBulkInputSchema,
   deleteTablesInputSchema,
@@ -43,6 +47,7 @@ import {
   listAssignmentsInputSchema,
   listTablesInputSchema,
   parseInput,
+  reopenCheckoutInputSchema,
   renumberTablesInputSchema,
   saveLayoutInputSchema,
   setTableActiveInputSchema,
@@ -102,6 +107,10 @@ function toAssignmentDTO(assignment: TableAssignmentReadModel): TableAssignmentD
     checkedInAt: assignment.checkedInAt,
     checkedInByEmployeeId: assignment.checkedInByEmployeeId,
     checkedInByUserId: assignment.checkedInByUserId,
+    checkedOutAt: assignment.checkedOutAt,
+    checkedOutByEmployeeId: assignment.checkedOutByEmployeeId,
+    checkedOutByUserId: assignment.checkedOutByUserId,
+    arrivalStatus: tableArrivalStatus(assignment),
     reservation: toReservationDTO(assignment.reservation),
   };
 }
@@ -338,6 +347,35 @@ export class TableService {
     return {
       assignment: toAssignmentDTO(result.assignment),
       alreadyCheckedIn: result.alreadyCheckedIn,
+    };
+  }
+
+  async checkOutReservation(input: unknown): Promise<CheckOutReservationResultDTO> {
+    assertCanManageTables(this.principal);
+    const parsed = parseInput(checkOutReservationInputSchema, input);
+    const result = await this.repository.checkOutReservation({
+      reservationId: parsed.reservationId,
+      eventId: parsed.eventId,
+      requestId: resolveRequestId(parsed.requestId),
+    });
+    return {
+      assignment: toAssignmentDTO(result.assignment),
+      alreadyCheckedOut: result.alreadyCheckedOut,
+    };
+  }
+
+  async reopenCheckout(input: unknown): Promise<ReopenCheckoutResultDTO> {
+    assertCanManageTables(this.principal);
+    const parsed = parseInput(reopenCheckoutInputSchema, input);
+    const result = await this.repository.reopenCheckout({
+      reservationId: parsed.reservationId,
+      eventId: parsed.eventId,
+      reason: parsed.reason,
+      requestId: resolveRequestId(parsed.requestId),
+    });
+    return {
+      assignment: toAssignmentDTO(result.assignment),
+      reopened: true,
     };
   }
 }

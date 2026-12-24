@@ -14,10 +14,12 @@ import {
   MapPin,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
 import { PageHeader } from '@/components/ui/page-header';
@@ -40,7 +42,7 @@ import { sessionHasPermission } from '@/lib/security/session-permissions';
 import { AccessDenied } from '@/components/ui/access-denied';
 import type {
   AssignReservationResultDTO,
-  CheckInReservationResultDTO,
+  ReopenCheckoutResultDTO,
   TableAssignmentDTO,
   TableDTO,
   TableMapDTO,
@@ -55,20 +57,22 @@ import {
 } from '@/lib/ui/table-layout-state';
 import {
   BULK_DELETE_CONFLICT_MESSAGE,
+  TABLE_ARRIVAL_FILTER_OPTIONS,
   TABLE_STATUS_FILTER_OPTIONS,
-  TABLE_STATUS_LABELS,
   TABLE_TYPE_FILTER_OPTIONS,
+  buildTableListRows,
+  countTableListRowsByArrival,
   countTableStatuses,
+  filterTableListRows,
   filterTables,
   listAssignableReservations,
   operationalTableEvents,
   planAutoLayout,
-  sortTables,
   tableEventLabel,
   type AssignableReservationOption,
   type AutoLayoutItem,
-  type TableSortDirection,
-  type TableSortKey,
+  type TableArrivalFilter,
+  type TableListRow,
   type TableStatusFilter,
   type TableTypeFilter,
   type TableViewMode,
@@ -177,15 +181,15 @@ export default function MesasClient() {
   const [view, setView] = useState<TableViewMode>('map');
   const [statusFilter, setStatusFilter] = useState<TableStatusFilter>('all');
   const [typeFilter, setTypeFilter] = useState<TableTypeFilter>('all');
+  const [arrivalFilter, setArrivalFilter] = useState<TableArrivalFilter>('all');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [sortKey, setSortKey] = useState<TableSortKey>('number');
-  const [sortDirection, setSortDirection] = useState<TableSortDirection>('asc');
 
   const [map, setMap] = useState<TableMapDTO | null>(null);
   const [mapLoading, setMapLoading] = useState(true);
   const [mapError, setMapError] = useState('');
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [highlightReservationId, setHighlightReservationId] = useState<string | null>(null);
   const [layoutState, dispatchLayout] = useReducer(
     layoutDraftReducer,
     initialLayoutDraftState,
@@ -197,6 +201,13 @@ export default function MesasClient() {
   const [pendingToggleTable, setPendingToggleTable] = useState<TableMapTableDTO | null>(null);
   const [pendingUnassign, setPendingUnassign] = useState<TableAssignmentDTO | null>(null);
   const [assignDialog, setAssignDialog] = useState<AssignDialogState>(null);
+  const [busyAssignmentIds, setBusyAssignmentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [reopenTarget, setReopenTarget] = useState<TableAssignmentDTO | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopenError, setReopenError] = useState('');
+  const [reopenBusy, setReopenBusy] = useState(false);
 
   const [autoLayoutOpen, setAutoLayoutOpen] = useState(false);
   const [autoLayoutItems, setAutoLayoutItems] = useState<AutoLayoutItem[]>([]);
@@ -205,6 +216,7 @@ export default function MesasClient() {
 
   const loadSeq = useRef(0);
   const openedInitialTableRef = useRef<string | null>(null);
+  const arrivalLocksRef = useRef<Set<string>>(new Set());
 
   // Em telas pequenas a lista é a alternativa prática; o mapa continua disponível.
   useEffect(() => {
@@ -269,6 +281,7 @@ export default function MesasClient() {
     if (!eventId) return;
     setMap(null);
     setSelectedTableId(null);
+    setHighlightReservationId(null);
     setFormState(null);
     setBulkOpen(false);
     setDeleteOpen(false);
@@ -276,6 +289,13 @@ export default function MesasClient() {
     setPendingUnassign(null);
     setAssignDialog(null);
     setAutoLayoutOpen(false);
+    setReopenTarget(null);
+    setReopenReason('');
+    setReopenError('');
+    setReopenBusy(false);
+    setArrivalFilter('all');
+    arrivalLocksRef.current.clear();
+    setBusyAssignmentIds(new Set());
     dispatchLayout({ type: 'saved' });
     void loadMap(eventId, false);
   }, [eventId, loadMap]);
@@ -319,20 +339,30 @@ export default function MesasClient() {
   );
   const filteredTables = useMemo(
     () =>
-      sortTables(
-        filterTables(effectiveTables, {
-          status: statusFilter,
-          type: typeFilter,
-          search: debouncedSearch,
-        }),
-        sortKey,
-        sortDirection,
-      ),
-    [effectiveTables, statusFilter, typeFilter, debouncedSearch, sortKey, sortDirection],
+      filterTables(effectiveTables, {
+        status: statusFilter,
+        type: typeFilter,
+        search: debouncedSearch,
+      }),
+    [effectiveTables, statusFilter, typeFilter, debouncedSearch],
   );
   const mapTables = useMemo(
     () => filteredTables.filter((table) => table.active),
     [filteredTables],
+  );
+  const listRows = useMemo(() => buildTableListRows(effectiveTables), [effectiveTables]);
+  const searchedListRows = useMemo(
+    () => filterTableListRows(listRows, { arrival: 'all', search: debouncedSearch }),
+    [listRows, debouncedSearch],
+  );
+  const arrivalCounts = useMemo(
+    () => countTableListRowsByArrival(searchedListRows),
+    [searchedListRows],
+  );
+  const visibleListRows = useMemo(
+    () =>
+      filterTableListRows(searchedListRows, { arrival: arrivalFilter, search: '' }),
+    [searchedListRows, arrivalFilter],
   );
   const counts = useMemo(() => countTableStatuses(effectiveTables), [effectiveTables]);
   const assignedReservationIds = useMemo(
@@ -357,13 +387,35 @@ export default function MesasClient() {
   const currentEvent = events.find((event) => event.id === eventId) ?? null;
   const currentEventLabel = currentEvent ? tableEventLabel(currentEvent) : undefined;
   const hasActiveFilters =
-    statusFilter !== 'all' || typeFilter !== 'all' || searchInput.trim().length > 0;
+    searchInput.trim().length > 0 ||
+    (view === 'list'
+      ? arrivalFilter !== 'all'
+      : statusFilter !== 'all' || typeFilter !== 'all');
+  const visibleCount = view === 'list' ? visibleListRows.length : filteredTables.length;
+  const totalCount = view === 'list' ? listRows.length : effectiveTables.length;
+  const noResults = view === 'list' ? visibleListRows.length === 0 : filteredTables.length === 0;
+
+  function clearSearch() {
+    setSearchInput('');
+    setDebouncedSearch('');
+  }
 
   function clearFilters() {
     setStatusFilter('all');
     setTypeFilter('all');
+    setArrivalFilter('all');
     setSearchInput('');
     setDebouncedSearch('');
+  }
+
+  function handleViewRow(row: TableListRow) {
+    setHighlightReservationId(row.assignment?.reservationId ?? null);
+    setSelectedTableId(row.table.id);
+  }
+
+  function closeDrawer() {
+    setSelectedTableId(null);
+    setHighlightReservationId(null);
   }
 
   function changeEvent(nextId: string) {
@@ -375,15 +427,6 @@ export default function MesasClient() {
     params.set('eventoId', nextId);
     params.delete('mesa');
     router.replace(`/mesas?${params.toString()}`, { scroll: false });
-  }
-
-  function handleSort(key: TableSortKey) {
-    if (key === sortKey) {
-      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'));
-      return;
-    }
-    setSortKey(key);
-    setSortDirection('asc');
   }
 
   async function handleMoveTable(item: TableLayoutPosition) {
@@ -575,30 +618,124 @@ export default function MesasClient() {
     notify('Reserva desasignada da mesa.');
   }
 
-  async function handleCheckIn(assignment: TableAssignmentDTO) {
+  async function handleArrivalAction(
+    assignment: TableAssignmentDTO,
+    path: string,
+    body: Record<string, unknown>,
+    successMessage: string,
+    duplicateMessage: string,
+    duplicateFlag: 'alreadyCheckedIn' | 'alreadyCheckedOut',
+  ) {
+    if (!canManage) return;
+    const lockKey = assignment.id;
+    if (arrivalLocksRef.current.has(lockKey)) return;
+    arrivalLocksRef.current.add(lockKey);
+    setBusyAssignmentIds((current) => new Set(current).add(lockKey));
     try {
-      const result = await tableRequest<CheckInReservationResultDTO>(
-        '/api/tables/check-in',
-        'POST',
-        {
-          reservationId: assignment.reservationId,
-          eventId: assignment.eventId,
-        },
-      );
-      await loadMap(eventId, true);
-      notify(
-        result.alreadyCheckedIn
-          ? 'Check-in já estava registrado para esta reserva.'
-          : 'Check-in registrado com sucesso.',
-        result.alreadyCheckedIn ? 'info' : 'success',
-      );
+      const result = await tableRequest<Record<string, unknown>>(path, 'POST', {
+        reservationId: assignment.reservationId,
+        eventId: assignment.eventId,
+        ...body,
+      });
+      // A UI só reflete o novo estado depois da confirmação do servidor.
+      await loadMap(assignment.eventId, true);
+      const duplicate = result[duplicateFlag] === true;
+      notify(duplicate ? duplicateMessage : successMessage, duplicate ? 'info' : 'success');
     } catch (requestError) {
+      await loadMap(assignment.eventId, true).catch(() => undefined);
       notify(
         requestError instanceof Error
           ? requestError.message
-          : 'Não foi possível registrar o check-in.',
+          : 'Não foi possível registrar a movimentação de chegada.',
         'error',
       );
+    } finally {
+      arrivalLocksRef.current.delete(lockKey);
+      setBusyAssignmentIds((current) => {
+        const next = new Set(current);
+        next.delete(lockKey);
+        return next;
+      });
+    }
+  }
+
+  async function handleCheckIn(assignment: TableAssignmentDTO) {
+    await handleArrivalAction(
+      assignment,
+      '/api/tables/check-in',
+      {},
+      'Check-in registrado com sucesso.',
+      'Check-in já estava registrado para esta reserva.',
+      'alreadyCheckedIn',
+    );
+  }
+
+  async function handleCheckOut(assignment: TableAssignmentDTO) {
+    await handleArrivalAction(
+      assignment,
+      '/api/tables/check-out',
+      {},
+      'Checkout registrado com sucesso.',
+      'Checkout já estava registrado para esta reserva.',
+      'alreadyCheckedOut',
+    );
+  }
+
+  function openReopenDialog(assignment: TableAssignmentDTO) {
+    if (!canManage) return;
+    setReopenTarget(assignment);
+    setReopenReason('');
+    setReopenError('');
+  }
+
+  function closeReopenDialog() {
+    if (reopenBusy) return;
+    setReopenTarget(null);
+    setReopenReason('');
+    setReopenError('');
+  }
+
+  async function confirmReopenCheckout() {
+    if (!reopenTarget || !canManage || reopenBusy) return;
+    const reason = reopenReason.trim();
+    if (reason.length < 5) {
+      setReopenError('Informe um motivo com pelo menos 5 caracteres para reabrir o checkout.');
+      return;
+    }
+    if (reason.length > 500) {
+      setReopenError('O motivo deve ter no máximo 500 caracteres.');
+      return;
+    }
+    const lockKey = reopenTarget.id;
+    if (arrivalLocksRef.current.has(lockKey)) return;
+    arrivalLocksRef.current.add(lockKey);
+    setReopenBusy(true);
+    setBusyAssignmentIds((current) => new Set(current).add(lockKey));
+    setReopenError('');
+    try {
+      await tableRequest<ReopenCheckoutResultDTO>('/api/tables/reopen', 'POST', {
+        reservationId: reopenTarget.reservationId,
+        eventId: reopenTarget.eventId,
+        reason,
+      });
+      await loadMap(reopenTarget.eventId, true);
+      setReopenTarget(null);
+      setReopenReason('');
+      notify('Checkout reaberto com auditoria.');
+    } catch (requestError) {
+      setReopenError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Não foi possível reabrir o checkout.',
+      );
+    } finally {
+      arrivalLocksRef.current.delete(lockKey);
+      setBusyAssignmentIds((current) => {
+        const next = new Set(current);
+        next.delete(lockKey);
+        return next;
+      });
+      setReopenBusy(false);
     }
   }
 
@@ -832,7 +969,65 @@ export default function MesasClient() {
           </section>
 
           <section className="panel mb-4 p-4">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  size={18}
+                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted"
+                  aria-hidden
+                />
+                <input
+                  className="field table-search-input w-full text-sm"
+                  placeholder="Buscar pelo nome do cliente ou mesa..."
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  aria-label="Buscar por nome do cliente, número da mesa ou código da reserva"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    className="btn-quiet absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center border-0 !bg-transparent !p-0 !shadow-none"
+                    onClick={clearSearch}
+                    aria-label="Limpar busca"
+                    title="Limpar busca"
+                  >
+                    <X size={16} aria-hidden />
+                  </button>
+                )}
+              </div>
+              <span
+                role="status"
+                aria-live="polite"
+                className="table-search-count inline-flex min-h-11 shrink-0 items-center self-start rounded-xl border border-line bg-surface-soft px-3 text-xs font-semibold text-ink-soft lg:self-auto"
+              >
+                {visibleCount} de {totalCount} {view === 'list' ? 'linha(s)' : 'mesa(s)'}
+              </span>
+            </div>
+
+            {view === 'list' && (
+              <div
+                className="mt-3 flex flex-wrap gap-2"
+                role="group"
+                aria-label="Filtrar por estado de chegada"
+              >
+                {TABLE_ARRIVAL_FILTER_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={arrivalFilter === option.value}
+                    className="arrival-chip"
+                    onClick={() => setArrivalFilter(option.value)}
+                  >
+                    {option.label}
+                    <span className="arrival-chip-count">
+                      {arrivalCounts[option.value]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                 <div
                   role="group"
@@ -865,46 +1060,39 @@ export default function MesasClient() {
                   </button>
                 </div>
 
-                <select
-                  className="field min-h-11 !w-auto min-w-[132px] !py-2 text-xs"
-                  value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value as TableStatusFilter)}
-                  aria-label="Filtrar por estado"
-                >
-                  {TABLE_STATUS_FILTER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                {view === 'map' && (
+                  <>
+                    <select
+                      className="field min-h-11 !w-auto min-w-[132px] !py-2 text-xs"
+                      value={statusFilter}
+                      onChange={(event) =>
+                        setStatusFilter(event.target.value as TableStatusFilter)
+                      }
+                      aria-label="Filtrar por ocupação no mapa"
+                    >
+                      {TABLE_STATUS_FILTER_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
 
-                <select
-                  className="field min-h-11 !w-auto min-w-[142px] !py-2 text-xs"
-                  value={typeFilter}
-                  onChange={(event) => setTypeFilter(event.target.value as TableTypeFilter)}
-                  aria-label="Filtrar por tipo de mesa"
-                >
-                  {TABLE_TYPE_FILTER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="relative min-w-[200px] flex-1 sm:flex-none">
-                  <Search
-                    size={15}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint"
-                    aria-hidden
-                  />
-                  <input
-                    className="field min-h-11 !py-2 !pl-9 text-xs"
-                    placeholder="Buscar mesa ou reserva..."
-                    value={searchInput}
-                    onChange={(event) => setSearchInput(event.target.value)}
-                    aria-label="Buscar por número da mesa ou reserva"
-                  />
-                </div>
+                    <select
+                      className="field min-h-11 !w-auto min-w-[142px] !py-2 text-xs"
+                      value={typeFilter}
+                      onChange={(event) =>
+                        setTypeFilter(event.target.value as TableTypeFilter)
+                      }
+                      aria-label="Filtrar por tipo de mesa no mapa"
+                    >
+                      {TABLE_TYPE_FILTER_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
@@ -948,7 +1136,7 @@ export default function MesasClient() {
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
               <span>
-                {filteredTables.length} de {effectiveTables.length} mesa(s)
+                {visibleCount} de {totalCount} {view === 'list' ? 'linha(s)' : 'mesa(s)'}
                 {currentEventLabel ? ` · ${currentEventLabel}` : ''}
               </span>
               {hasActiveFilters && (
@@ -1008,12 +1196,16 @@ export default function MesasClient() {
                 }
               />
             </section>
-          ) : filteredTables.length === 0 ? (
+          ) : noResults ? (
             <section className="panel">
               <EmptyState
                 icon={Search}
-                title="Nenhuma mesa encontrada"
-                description="Ajuste os filtros ou a busca para encontrar as mesas desta edição."
+                title={view === 'list' ? 'Nenhuma linha encontrada' : 'Nenhuma mesa encontrada'}
+                description={
+                  view === 'list'
+                    ? 'Ajuste a busca ou os filtros de chegada para encontrar as reservas desta edição.'
+                    : 'Ajuste os filtros ou a busca para encontrar as mesas desta edição.'
+                }
                 action={
                   <button type="button" className="btn-quiet min-h-11" onClick={clearFilters}>
                     Limpar filtros
@@ -1044,7 +1236,10 @@ export default function MesasClient() {
                 <TableMap
                   tables={mapTables}
                   selectedTableId={selectedTableId}
-                  onSelect={setSelectedTableId}
+                  onSelect={(tableId) => {
+                    setHighlightReservationId(null);
+                    setSelectedTableId(tableId);
+                  }}
                   onMoveTable={handleMoveTable}
                   canManage={canManage}
                   saving={layoutState.status === 'saving'}
@@ -1055,15 +1250,16 @@ export default function MesasClient() {
           ) : (
             <section className="panel overflow-hidden">
               <TableList
-                tables={filteredTables}
+                rows={visibleListRows}
                 selectedTableId={selectedTableId}
                 canManage={canManage}
-                sortKey={sortKey}
-                sortDirection={sortDirection}
-                onSort={handleSort}
-                onSelect={setSelectedTableId}
+                busyAssignmentIds={busyAssignmentIds}
+                onView={handleViewRow}
                 onEdit={(table) => setFormState({ mode: 'edit', table })}
                 onToggleActive={handleToggleActive}
+                onCheckIn={handleCheckIn}
+                onCheckOut={handleCheckOut}
+                onReopen={openReopenDialog}
               />
             </section>
           )}
@@ -1074,12 +1270,16 @@ export default function MesasClient() {
               eventLabel={currentEventLabel}
               canManage={canManage}
               savingLayout={layoutState.status === 'saving'}
-              onClose={() => setSelectedTableId(null)}
+              highlightReservationId={highlightReservationId}
+              busyAssignmentIds={busyAssignmentIds}
+              onClose={closeDrawer}
               onMoveTable={handleMoveTable}
               onAssign={openAssignFromTable}
               onChangeTable={openChangeTable}
               onUnassign={(assignment) => setPendingUnassign(assignment)}
               onCheckIn={handleCheckIn}
+              onCheckOut={handleCheckOut}
+              onReopen={openReopenDialog}
               onEdit={(table) => setFormState({ mode: 'edit', table })}
               onToggleActive={handleToggleActive}
             />
@@ -1165,6 +1365,69 @@ export default function MesasClient() {
             onConfirm={confirmUnassign}
             onClose={() => setPendingUnassign(null)}
           />
+
+          {reopenTarget && (
+            <Modal
+              title="Reabrir checkout?"
+              eyebrow="CORREÇÃO AUDITÁVEL"
+              subtitle={`O checkout de ${reopenTarget.reservation.guestName} será desfeito e a reserva voltará ao estado "No salão". O check-in original é preservado.`}
+              onClose={closeReopenDialog}
+              maxWidth="max-w-[520px]"
+              footer={
+                <>
+                  {reopenError && (
+                    <ErrorBanner className="w-full" message={reopenError} />
+                  )}
+                  <button
+                    type="button"
+                    className="btn-quiet min-h-11"
+                    onClick={closeReopenDialog}
+                    disabled={reopenBusy}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary flex min-h-11 items-center gap-2"
+                    onClick={() => void confirmReopenCheckout()}
+                    disabled={reopenBusy || reopenReason.trim().length < 5}
+                    aria-busy={reopenBusy}
+                  >
+                    {reopenBusy ? (
+                      <Loader2 size={15} className="animate-spin" />
+                    ) : (
+                      <RotateCcw size={15} />
+                    )}
+                    {reopenBusy ? 'Reabrindo...' : 'Reabrir checkout'}
+                  </button>
+                </>
+              }
+            >
+              <div>
+                <label
+                  className="mb-2 block text-xs font-semibold"
+                  htmlFor="reopen-reason"
+                >
+                  Motivo da reabertura <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  id="reopen-reason"
+                  className="field min-h-[96px] text-sm"
+                  value={reopenReason}
+                  onChange={(event) => {
+                    setReopenError('');
+                    setReopenReason(event.target.value);
+                  }}
+                  placeholder="Descreva o motivo (mínimo 5 caracteres) para registro na auditoria..."
+                  maxLength={500}
+                  disabled={reopenBusy}
+                />
+                <p className="mt-1 text-[10px] text-faint">
+                  {reopenReason.trim().length}/500 caracteres · obrigatório para auditoria
+                </p>
+              </div>
+            </Modal>
+          )}
 
           {autoLayoutOpen && (
             <Modal

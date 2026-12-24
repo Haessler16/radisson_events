@@ -11,9 +11,11 @@ import { TableError } from '../../application/tables/errors.ts';
 import {
   assignReservationInputSchema,
   checkInReservationInputSchema,
+  checkOutReservationInputSchema,
   createTableInputSchema,
   createTablesBulkInputSchema,
   deleteTablesInputSchema,
+  reopenCheckoutInputSchema,
   saveLayoutInputSchema,
   unassignReservationInputSchema,
 } from '../../application/tables/schemas.ts';
@@ -251,6 +253,38 @@ export async function checkInReservationRoute(request: Request): Promise<Respons
       const payload = await readJson(request, checkInReservationInputSchema);
       const service = await serviceFor(context, request);
       const result = await service.checkInReservation({
+        ...payload,
+        requestId: context.requestId,
+      });
+      return json(result);
+    },
+  );
+}
+
+export async function checkOutReservationRoute(request: Request): Promise<Response> {
+  return handleTablesRoute(
+    request,
+    tablesManageOptions('tables:check-out', 120),
+    async (context) => {
+      const payload = await readJson(request, checkOutReservationInputSchema);
+      const service = await serviceFor(context, request);
+      const result = await service.checkOutReservation({
+        ...payload,
+        requestId: context.requestId,
+      });
+      return json(result);
+    },
+  );
+}
+
+export async function reopenCheckoutRoute(request: Request): Promise<Response> {
+  return handleTablesRoute(
+    request,
+    tablesManageOptions('tables:reopen', 60),
+    async (context) => {
+      const payload = await readJson(request, reopenCheckoutInputSchema);
+      const service = await serviceFor(context, request);
+      const result = await service.reopenCheckout({
         ...payload,
         requestId: context.requestId,
       });

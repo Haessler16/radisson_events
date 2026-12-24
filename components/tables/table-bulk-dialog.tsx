@@ -51,6 +51,7 @@ export function TableBulkDialog({
     four: '0',
     large6: '0',
     large8: '0',
+    large10: '0',
   });
   const [startInput, setStartInput] = useState(
     String(Math.min(MAX_TABLE_NUMBER, Math.max(1, nextNumber))),
@@ -71,6 +72,7 @@ export function TableBulkDialog({
           four: parseCount(counts.four),
           large6: parseCount(counts.large6),
           large8: parseCount(counts.large8),
+          large10: parseCount(counts.large10),
         },
         startNumber: Number(startInput),
         existingNumbers,

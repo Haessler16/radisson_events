@@ -186,6 +186,10 @@ function assignmentDto(
     checkedInAt: null,
     checkedInByEmployeeId: null,
     checkedInByUserId: null,
+    checkedOutAt: null,
+    checkedOutByEmployeeId: null,
+    checkedOutByUserId: null,
+    arrivalStatus: 'not_arrived',
     reservation: {
       id: 'cccccccc-0000-4000-8000-000000000010',
       eventId: NATAL_2026,
@@ -200,11 +204,19 @@ function assignmentDto(
       assignable: true,
     },
   };
-  return {
+  const merged = {
     ...base,
     ...overrides,
     reservation: { ...base.reservation, ...(overrides.reservation ?? {}) },
   };
+  merged.arrivalStatus =
+    overrides.arrivalStatus ??
+    (merged.checkedOutAt !== null
+      ? 'checked_out'
+      : merged.checkedInAt !== null
+        ? 'in_room'
+        : 'not_arrived');
+  return merged;
 }
 
 function tableDto(
@@ -847,7 +859,7 @@ test('UI helpers: faixas reais, plano de criação em lote e seleção de exclus
 
   // Plano com número omitido entre mesas do mesmo grupo: 1, 3–4 (não 1–4).
   const twoOnly = planBulkTableCreation({
-    counts: { two: 3, four: 0, large6: 0, large8: 0 },
+    counts: { two: 3, four: 0, large6: 0, large8: 0, large10: 0 },
     startNumber: 1,
     existingNumbers: [2],
     activeTables: [],
@@ -868,7 +880,7 @@ test('UI helpers: faixas reais, plano de criação em lote e seleção de exclus
 
   // Contagem por tipo, lugares totais e posições iniciais distintas.
   const mixed = planBulkTableCreation({
-    counts: { two: 1, four: 2, large6: 1, large8: 1 },
+    counts: { two: 1, four: 2, large6: 1, large8: 1, large10: 0 },
     startNumber: 10,
     existingNumbers: [11],
     activeTables: [
@@ -890,7 +902,7 @@ test('UI helpers: faixas reais, plano de criação em lote e seleção de exclus
 
   // Validações do plano.
   const emptyPlan = planBulkTableCreation({
-    counts: { two: 0, four: 0, large6: 0, large8: 0 },
+    counts: { two: 0, four: 0, large6: 0, large8: 0, large10: 0 },
     startNumber: 1,
     existingNumbers: [],
     activeTables: [],
@@ -898,7 +910,7 @@ test('UI helpers: faixas reais, plano de criação em lote e seleção de exclus
   assert.equal(emptyPlan.error, '');
   assert.equal(emptyPlan.tables.length, 0);
   const overLimit = planBulkTableCreation({
-    counts: { two: 201, four: 0, large6: 0, large8: 0 },
+    counts: { two: 201, four: 0, large6: 0, large8: 0, large10: 0 },
     startNumber: 1,
     existingNumbers: [],
     activeTables: [],
@@ -906,14 +918,14 @@ test('UI helpers: faixas reais, plano de criação em lote e seleção de exclus
   assert.match(overLimit.error, /200/);
   assert.equal(overLimit.tables.length, 0);
   const badStart = planBulkTableCreation({
-    counts: { two: 1, four: 0, large6: 0, large8: 0 },
+    counts: { two: 1, four: 0, large6: 0, large8: 0, large10: 0 },
     startNumber: 0,
     existingNumbers: [],
     activeTables: [],
   });
   assert.match(badStart.error, /9999/);
   const noNumbersLeft = planBulkTableCreation({
-    counts: { two: 2, four: 0, large6: 0, large8: 0 },
+    counts: { two: 2, four: 0, large6: 0, large8: 0, large10: 0 },
     startNumber: 9999,
     existingNumbers: [],
     activeTables: [],
@@ -970,9 +982,32 @@ test('UI mesas: cartões móveis, mapa responsivo, bottom sheet e conflito de ex
   );
   assert.match(listSource, /<ul[^>]*md:hidden/);
   assert.match(listSource, /hidden md:block/);
-  assert.match(listSource, /min-w-\[680px\]/);
-  assert.match(listSource, /Ocupação atual/);
-  assert.match(listSource, /Lugares disponíveis/);
+  assert.match(listSource, /operational-table/);
+  assert.doesNotMatch(listSource, /min-w-\[680px\]/);
+  assert.doesNotMatch(listSource, /Ocupação atual/);
+  assert.doesNotMatch(listSource, /Lugares disponíveis/);
+  assert.deepEqual(
+    [...listSource.matchAll(/<th>([^<]+)<\/th>/g)].map((match) => match[1]),
+    [
+      'Mesa',
+      'Nome',
+      'Disponíveis',
+      'Estado da mesa',
+      'Estado de chegada',
+      'Ações',
+    ],
+  );
+  assert.match(listSource, /ops-primary-btn/);
+  assert.match(listSource, /TableArrivalBadge/);
+  assert.match(listSource, /TableStatusBadge/);
+  assert.match(
+    listSource,
+    /<td>\s*<TableStatusBadge[\s\S]*?status=\{table\.occupancy\.status\}[\s\S]*?active=\{table\.active\}[\s\S]*?<\/td>\s*<td>\s*\{row\.arrivalStatus \? \([\s\S]*?<TableArrivalBadge status=\{row\.arrivalStatus\} \/>/,
+  );
+  assert.doesNotMatch(listSource, /ops-status-badges/);
+  assert.equal((listSource.match(/className="ops-row-actions"/g) ?? []).length, 2);
+  assert.match(listSource, /Checkout/);
+  assert.match(listSource, /Reabrir/);
   assert.match(listSource, /min-h-11/);
 
   const mapSource = await fs.readFile(path.resolve('components/tables/table-map.tsx'), 'utf8');
@@ -1002,6 +1037,20 @@ test('UI mesas: cartões móveis, mapa responsivo, bottom sheet e conflito de ex
   );
   assert.match(tableDrawerSource, /nonModal/);
   assert.match(tableDrawerSource, /mobileSheet/);
+  assert.match(tableDrawerSource, /TableArrivalBadge/);
+  assert.match(tableDrawerSource, /data-highlighted/);
+  assert.match(tableDrawerSource, /scrollIntoView/);
+  assert.match(tableDrawerSource, /onCheckOut/);
+  assert.match(tableDrawerSource, /onReopen/);
+  assert.match(tableDrawerSource, /Reabrir checkout/);
+
+  const formDialogSource = await fs.readFile(
+    path.resolve('components/tables/table-form-dialog.tsx'),
+    'utf8',
+  );
+  assert.match(formDialogSource, /Grande \(6, 8 ou 10 lugares\)/);
+  assert.match(formDialogSource, /<option value=\{10\}>10 lugares<\/option>/);
+  assert.match(formDialogSource, /TABLE_CAPACITY_BELOW_OCCUPANCY|ocupação atual/);
 
   const bulkDialogSource = await fs.readFile(
     path.resolve('components/tables/table-bulk-dialog.tsx'),
@@ -1009,6 +1058,7 @@ test('UI mesas: cartões móveis, mapa responsivo, bottom sheet e conflito de ex
   );
   assert.match(bulkDialogSource, /planBulkTableCreation/);
   assert.match(bulkDialogSource, /formatTableNumberRanges/);
+  assert.match(bulkDialogSource, /large10/);
   assert.match(bulkDialogSource, /h-11 w-11/);
   assert.match(bulkDialogSource, /min-h-11/);
 
@@ -1028,6 +1078,33 @@ test('UI mesas: cartões móveis, mapa responsivo, bottom sheet e conflito de ex
   assert.match(mesasSource, /requestError\.code === 'TABLE_HAS_ASSIGNMENTS'/);
   assert.match(mesasSource, /h-11 w-11/);
   assert.match(mesasSource, /min-h-11/);
+  assert.match(mesasSource, /Buscar pelo nome do cliente ou mesa\.\.\./);
+  assert.match(mesasSource, /table-search-input/);
+  assert.match(mesasSource, /TABLE_ARRIVAL_FILTER_OPTIONS/);
+  assert.match(mesasSource, /arrival-chip/);
+  assert.match(mesasSource, /aria-label="Limpar busca"/);
+  assert.match(mesasSource, /\/api\/tables\/check-out/);
+  assert.match(mesasSource, /\/api\/tables\/reopen/);
+  assert.match(mesasSource, /id="reopen-reason"/);
+  assert.match(mesasSource, /Motivo da reabertura/);
+  assert.match(mesasSource, /arrivalLocksRef/);
+  assert.match(mesasSource, /A UI só reflete o novo estado depois da confirmação do servidor/);
+  assert.match(mesasSource, /panel overflow-hidden/);
+  assert.doesNotMatch(mesasSource, /mesas-list-panel/);
+
+  const globalsSource = await fs.readFile(path.resolve('app/globals.css'), 'utf8');
+  assert.match(globalsSource, /\.operational-table\s*\{[^}]*min-width:\s*0/);
+  assert.match(globalsSource, /\.operational-table\s*\{[^}]*width:\s*100%/);
+  assert.doesNotMatch(globalsSource, /\.mesas-list-panel/);
+  assert.match(globalsSource, /\.operational-table th:nth-child\(4\)\s*\{[^}]*width:\s*11\.5%/);
+  assert.match(globalsSource, /\.operational-table th:nth-child\(5\)\s*\{[^}]*width:\s*15\.5%/);
+  assert.match(globalsSource, /\.operational-table th:nth-child\(6\)\s*\{[^}]*width:\s*42\.5%/);
+  assert.doesNotMatch(globalsSource, /\.ops-status-badges/);
+  assert.match(globalsSource, /\.ops-row-actions\s*\{[^}]*display:\s*flex[^}]*gap:\s*10px/);
+  assert.match(globalsSource, /\.table-search-input\s*\{[^}]*height:\s*50px/);
+  assert.match(globalsSource, /\.btn-primary\.ops-primary-btn\s*\{/);
+  assert.match(globalsSource, /\.arrival-chip\s*\{/);
+  assert.match(globalsSource, /\.arrival-chip-count\s*\{/);
 });
 
 test('UI helpers: filtros, ordenação, distribuição, posição e estados vazios', () => {

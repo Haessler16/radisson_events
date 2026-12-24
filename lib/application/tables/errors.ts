@@ -21,6 +21,9 @@ export type TableErrorCode =
   | 'TABLE_CAPACITY_BELOW_OCCUPANCY'
   | 'TABLE_HAS_ASSIGNMENTS'
   | 'RESERVATION_NOT_ASSIGNED'
+  | 'CHECKOUT_REQUIRES_CHECK_IN'
+  | 'RESERVATION_ALREADY_CHECKED_OUT'
+  | 'RESERVATION_NOT_CHECKED_OUT'
   | 'UPSTREAM_UNAVAILABLE';
 
 const SAFE_MESSAGES: Record<TableErrorCode, string> = {
@@ -38,6 +41,9 @@ const SAFE_MESSAGES: Record<TableErrorCode, string> = {
   TABLE_CAPACITY_BELOW_OCCUPANCY: 'A nova capacidade é menor que a ocupação atual da mesa.',
   TABLE_HAS_ASSIGNMENTS: 'A mesa possui reservas atribuídas e não pode ser desativada ou excluída.',
   RESERVATION_NOT_ASSIGNED: 'Reserva não está atribuída a uma mesa.',
+  CHECKOUT_REQUIRES_CHECK_IN: 'É necessário registrar o check-in antes do checkout.',
+  RESERVATION_ALREADY_CHECKED_OUT: 'O checkout desta reserva já foi registrado.',
+  RESERVATION_NOT_CHECKED_OUT: 'A reserva não possui checkout registrado.',
   UPSTREAM_UNAVAILABLE: 'Banco de dados temporariamente indisponível.',
 };
 

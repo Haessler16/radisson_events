@@ -130,6 +130,28 @@ export type CheckInRepositoryResult = {
   alreadyCheckedIn: boolean;
 };
 
+export type CheckOutReservationRepositoryInput = {
+  reservationId: string;
+  eventId: string;
+  requestId: string | null;
+};
+
+export type CheckOutRepositoryResult = {
+  assignment: TableAssignmentReadModel;
+  alreadyCheckedOut: boolean;
+};
+
+export type ReopenCheckoutRepositoryInput = {
+  reservationId: string;
+  eventId: string;
+  reason: string;
+  requestId: string | null;
+};
+
+export type ReopenCheckoutRepositoryResult = {
+  assignment: TableAssignmentReadModel;
+};
+
 /**
  * Contrato somente leitura para MCP e consultas operacionais.
  *
@@ -160,4 +182,6 @@ export type TablesRepository = TablesReadRepository & {
     input: UnassignReservationRepositoryInput,
   ): Promise<{ previousTableId: string }>;
   checkInReservation(input: CheckInReservationRepositoryInput): Promise<CheckInRepositoryResult>;
+  checkOutReservation(input: CheckOutReservationRepositoryInput): Promise<CheckOutRepositoryResult>;
+  reopenCheckout(input: ReopenCheckoutRepositoryInput): Promise<ReopenCheckoutRepositoryResult>;
 };

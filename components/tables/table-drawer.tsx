@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -9,6 +9,8 @@ import {
   CalendarClock,
   CheckCircle2,
   Loader2,
+  LogIn,
+  LogOut,
   Pencil,
   Plus,
   Power,
@@ -29,7 +31,7 @@ import {
 import { TABLE_STATUS_LABELS } from '@/lib/ui/table-view-model';
 import type { TableLayoutPosition } from '@/lib/ui/table-layout-state';
 import { Drawer } from '../ui/drawer';
-import { TableStatusBadge } from './table-status';
+import { TableArrivalBadge, TableStatusBadge } from './table-status';
 
 function formatDateTime(value: string): string {
   const date = new Date(value);
@@ -40,35 +42,47 @@ function formatDateTime(value: string): string {
 function ReservationCard({
   assignment,
   canManage,
+  busy,
+  highlighted,
   onMove,
   onUnassign,
   onCheckIn,
+  onCheckOut,
+  onReopen,
 }: {
   assignment: TableAssignmentDTO;
   canManage: boolean;
+  busy: boolean;
+  highlighted: boolean;
   onMove: (assignment: TableAssignmentDTO) => void;
   onUnassign: (assignment: TableAssignmentDTO) => void;
   onCheckIn: (assignment: TableAssignmentDTO) => Promise<void>;
+  onCheckOut: (assignment: TableAssignmentDTO) => Promise<void>;
+  onReopen: (assignment: TableAssignmentDTO) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const reservation = assignment.reservation;
   const special = reservation.canceledAt
     ? 'Cancelada'
     : reservation.waitlist
       ? 'Lista de espera'
       : null;
+  const arrivalStatus = assignment.arrivalStatus;
 
-  async function handleCheckIn() {
-    setBusy(true);
-    try {
-      await onCheckIn(assignment);
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    if (highlighted) {
+      cardRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
-  }
+  }, [highlighted]);
 
   return (
-    <div className="rounded-xl border border-line p-3">
+    <div
+      ref={cardRef}
+      data-highlighted={highlighted ? 'true' : undefined}
+      className={`rounded-xl border p-3 ${
+        highlighted ? 'border-gold bg-surface-soft ring-2 ring-gold' : 'border-line'
+      }`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-ink-soft break-words">
@@ -79,15 +93,7 @@ function ReservationCard({
             {special ? ` · ${special}` : ''}
           </div>
         </div>
-        {assignment.checkedInAt ? (
-          <span className="pill gap-1 border border-emerald-200 bg-emerald-50 text-emerald-700">
-            <CheckCircle2 size={11} aria-hidden /> Check-in realizado
-          </span>
-        ) : (
-          <span className="pill gap-1 border border-line bg-surface-muted text-ink-soft">
-            <CalendarClock size={11} aria-hidden /> Aguardando check-in
-          </span>
-        )}
+        <TableArrivalBadge status={arrivalStatus} />
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
@@ -104,6 +110,11 @@ function ReservationCard({
           Check-in em {formatDateTime(assignment.checkedInAt)}
         </p>
       )}
+      {assignment.checkedOutAt && (
+        <p className="mt-1 text-[10px] font-semibold text-ink-soft">
+          Checkout em {formatDateTime(assignment.checkedOutAt)}
+        </p>
+      )}
       {special && (
         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-900">
           Esta reserva não ocupa lugares no momento ({special.toLowerCase()}).
@@ -112,6 +123,44 @@ function ReservationCard({
 
       {canManage && (
         <div className="mt-3 flex flex-wrap gap-1.5">
+          {arrivalStatus === 'checked_out' ? (
+            <button
+              type="button"
+              className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
+              onClick={() => onReopen(assignment)}
+              disabled={busy}
+              title="Corrigir o estado com motivo auditável"
+            >
+              <RotateCcw size={13} aria-hidden /> Reabrir checkout
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-primary ops-primary-btn flex min-h-11 items-center gap-1.5 px-4 text-xs"
+              onClick={() =>
+                arrivalStatus === 'in_room'
+                  ? void onCheckOut(assignment)
+                  : void onCheckIn(assignment)
+              }
+              disabled={busy || !reservation.assignable}
+              title={
+                reservation.assignable
+                  ? arrivalStatus === 'in_room'
+                    ? 'Registrar a saída desta reserva'
+                    : 'Registrar a chegada desta reserva'
+                  : 'Reservas canceladas ou em lista de espera não movimentam chegada.'
+              }
+            >
+              {busy ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden />
+              ) : arrivalStatus === 'in_room' ? (
+                <LogOut size={14} aria-hidden />
+              ) : (
+                <LogIn size={14} aria-hidden />
+              )}
+              {arrivalStatus === 'in_room' ? 'Registrar checkout' : 'Registrar check-in'}
+            </button>
+          )}
           <button
             type="button"
             className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
@@ -125,26 +174,6 @@ function ReservationCard({
           >
             Trocar mesa
           </button>
-          {!assignment.checkedInAt && (
-            <button
-              type="button"
-              className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs"
-              onClick={() => void handleCheckIn()}
-              disabled={busy || !reservation.assignable}
-              title={
-                reservation.assignable
-                  ? 'Registrar a chegada desta reserva'
-                  : 'Reservas canceladas ou em lista de espera não podem fazer check-in.'
-              }
-            >
-              {busy ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <CheckCircle2 size={12} />
-              )}
-              Registrar check-in
-            </button>
-          )}
           <button
             type="button"
             className="btn-quiet flex min-h-11 items-center gap-1.5 text-xs text-rose-700"
@@ -164,12 +193,16 @@ export function TableDrawer({
   eventLabel,
   canManage,
   savingLayout,
+  highlightReservationId,
+  busyAssignmentIds,
   onClose,
   onMoveTable,
   onAssign,
   onChangeTable,
   onUnassign,
   onCheckIn,
+  onCheckOut,
+  onReopen,
   onEdit,
   onToggleActive,
 }: {
@@ -177,12 +210,16 @@ export function TableDrawer({
   eventLabel?: string;
   canManage: boolean;
   savingLayout?: boolean;
+  highlightReservationId?: string | null;
+  busyAssignmentIds: ReadonlySet<string>;
   onClose: () => void;
   onMoveTable: (item: TableLayoutPosition) => void | Promise<void>;
   onAssign: (table: TableMapTableDTO) => void;
   onChangeTable: (assignment: TableAssignmentDTO) => void;
   onUnassign: (assignment: TableAssignmentDTO) => void;
   onCheckIn: (assignment: TableAssignmentDTO) => Promise<void>;
+  onCheckOut: (assignment: TableAssignmentDTO) => Promise<void>;
+  onReopen: (assignment: TableAssignmentDTO) => void;
   onEdit: (table: TableMapTableDTO) => void;
   onToggleActive: (table: TableMapTableDTO) => void;
 }) {
@@ -421,9 +458,13 @@ export function TableDrawer({
                   key={assignment.id}
                   assignment={assignment}
                   canManage={canManage}
+                  busy={busyAssignmentIds.has(assignment.id)}
+                  highlighted={highlightReservationId === assignment.reservationId}
                   onMove={onChangeTable}
                   onUnassign={onUnassign}
                   onCheckIn={onCheckIn}
+                  onCheckOut={onCheckOut}
+                  onReopen={onReopen}
                 />
               ))
             )}

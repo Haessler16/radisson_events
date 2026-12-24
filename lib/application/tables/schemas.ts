@@ -17,8 +17,8 @@ const tableTypeSchema = z.enum(['two', 'four', 'large']);
 const capacitySchema = z
   .number()
   .int()
-  .refine((value) => value === 2 || value === 4 || value === 6 || value === 8, {
-    message: 'Capacidade deve ser 2, 4, 6 ou 8.',
+  .refine((value) => value === 2 || value === 4 || value === 6 || value === 8 || value === 10, {
+    message: 'Capacidade deve ser 2, 4, 6, 8 ou 10.',
   });
 const positionSchema = z.number().finite().min(0).max(1);
 const rotationSchema = z.number().int().min(0).max(MAX_TABLE_ROTATION);
@@ -220,6 +220,17 @@ export const checkInReservationInputSchema = z
   .object({
     reservationId: uuidSchema,
     eventId: uuidSchema,
+    requestId: requestIdSchema,
+  })
+  .strict();
+
+export const checkOutReservationInputSchema = checkInReservationInputSchema;
+
+export const reopenCheckoutInputSchema = z
+  .object({
+    reservationId: uuidSchema,
+    eventId: uuidSchema,
+    reason: z.string().trim().min(5).max(500),
     requestId: requestIdSchema,
   })
   .strict();

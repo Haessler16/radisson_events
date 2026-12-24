@@ -153,7 +153,7 @@ export function TableFormDialog({
             >
               {(Object.keys(TABLE_TYPE_LABELS) as TableType[]).map((type) => (
                 <option key={type} value={type}>
-                  {type === 'large' ? 'Grande (6 ou 8 lugares)' : TABLE_TYPE_LABELS[type]}
+                  {type === 'large' ? 'Grande (6, 8 ou 10 lugares)' : TABLE_TYPE_LABELS[type]}
                 </option>
               ))}
             </select>
@@ -172,6 +172,7 @@ export function TableFormDialog({
               >
                 <option value={6}>6 lugares</option>
                 <option value={8}>8 lugares</option>
+                <option value={10}>10 lugares</option>
               </select>
             ) : (
               <input

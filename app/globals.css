@@ -432,6 +432,255 @@ select.field {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Lista operativa: 6 colunas compactas, sem largura mínima legada. */
+.operational-table {
+  min-width: 0;
+  width: 100%;
+  table-layout: auto;
+}
+
+.operational-table th {
+  padding: 9px 8px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.operational-table td {
+  padding: 9px 8px;
+  vertical-align: middle;
+}
+
+.operational-table th:first-child,
+.operational-table td:first-child {
+  padding-left: 12px;
+}
+
+.operational-table th:last-child,
+.operational-table td:last-child {
+  padding-right: 12px;
+}
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  .operational-table th,
+  .operational-table td {
+    padding: 8px 4px;
+  }
+
+  .operational-table th:first-child,
+  .operational-table td:first-child {
+    padding-left: 8px;
+  }
+
+  .operational-table th:last-child,
+  .operational-table td:last-child {
+    padding-right: 8px;
+  }
+
+  .operational-table td {
+    font-size: 12px;
+  }
+
+  .operational-table th {
+    font-size: 8px;
+    letter-spacing: 0.02em;
+  }
+
+  .operational-table .pill {
+    padding: 3px;
+    font-size: 9px;
+    gap: 2px;
+  }
+
+  .operational-table .pill svg {
+    width: 9px;
+    height: 9px;
+  }
+}
+
+/* Busca operativa proeminente (altura 50px, contraste reforçado). */
+.table-search-input {
+  height: 50px;
+  min-height: 50px;
+  padding-left: 44px;
+  padding-right: 44px;
+  font-size: 14px;
+  font-weight: 500;
+  border-color: var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.table-search-input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.9;
+}
+
+.table-search-input:placeholder-shown {
+  padding-right: 14px;
+}
+
+@media (max-width: 639px) {
+  .table-search-input {
+    padding-left: 40px;
+    padding-right: 14px;
+    font-size: 13px;
+  }
+
+  .table-search-input:not(:placeholder-shown) {
+    padding-right: 40px;
+  }
+}
+
+.table-search-input:focus {
+  border-color: var(--gold-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 24%, transparent);
+}
+
+/* Colunas distribuídas ao longo de toda a largura útil da tabela,
+   com os títulos e valores alinhados em cada coluna (space-between). */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .operational-table th:nth-child(1) {
+    width: 7%;
+  }
+
+  .operational-table th:nth-child(2) {
+    width: 11%;
+  }
+
+  .operational-table th:nth-child(3) {
+    width: 7%;
+  }
+
+  .operational-table th:nth-child(4) {
+    width: 12.5%;
+  }
+
+  .operational-table th:nth-child(5) {
+    width: 17.5%;
+  }
+
+  .operational-table th:nth-child(6) {
+    width: 45%;
+  }
+}
+
+@media (min-width: 1280px) {
+  .operational-table th:nth-child(1) {
+    width: 8%;
+  }
+
+  .operational-table th:nth-child(2) {
+    width: 14.5%;
+  }
+
+  .operational-table th:nth-child(3) {
+    width: 8%;
+  }
+
+  .operational-table th:nth-child(4) {
+    width: 11.5%;
+  }
+
+  .operational-table th:nth-child(5) {
+    width: 15.5%;
+  }
+
+  .operational-table th:nth-child(6) {
+    width: 42.5%;
+  }
+}
+
+/* Espaçamento maior entre as ações, inclusive no tablet. */
+.ops-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Ações secundárias da linha: ícone compacto no tablet e rótulo legível
+   a partir de xl, sem herdar o padding fixo de `.btn-quiet`. */
+.ops-secondary-btn {
+  gap: 6px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.ops-secondary-btn--labeled {
+  padding: 0 10px;
+}
+
+@media (min-width: 1280px) {
+  .ops-secondary-btn:not(.ops-secondary-btn--labeled) {
+    width: auto;
+    padding: 0 10px;
+  }
+}
+
+/* Botão principal de chegada com mais protagonismo e contraste. */
+.btn-primary.ops-primary-btn {
+  min-height: 44px;
+  background: var(--gold-strong);
+  border-color: var(--gold-strong);
+  color: var(--on-accent);
+  font-weight: 700;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--gold-strong) 34%, transparent);
+}
+
+.btn-primary.ops-primary-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gold-strong) 86%, #000);
+  border-color: color-mix(in srgb, var(--gold-strong) 86%, #000);
+}
+
+/* Filtros rápidos de estado de chegada com contadores. */
+.arrival-chip {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.arrival-chip:hover {
+  background: var(--surface-soft);
+}
+
+.arrival-chip[aria-pressed='true'] {
+  background: var(--gold-strong);
+  border-color: var(--gold-strong);
+  color: var(--on-accent);
+}
+
+.arrival-chip-count {
+  display: inline-flex;
+  min-width: 22px;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.arrival-chip[aria-pressed='true'] .arrival-chip-count {
+  background: color-mix(in srgb, var(--on-accent) 22%, transparent);
+  color: var(--on-accent);
+}
+
 table {
   border-collapse: collapse;
   width: 100%;
@@ -536,7 +785,21 @@ summary::-webkit-details-marker {
 
 .dark .text-orange-700 {
   color: #f0d6a0;
-  }
+}
+
+.dark .bg-sky-50 {
+  background-color: rgba(24, 78, 112, 0.34);
+}
+
+.dark .border-sky-200 {
+  border-color: #27506c;
+}
+
+.dark .text-sky-700,
+.dark .text-sky-800,
+.dark .text-sky-900 {
+  color: #a9d6f2;
+}
 }
 
 @media (prefers-reduced-motion: reduce) {

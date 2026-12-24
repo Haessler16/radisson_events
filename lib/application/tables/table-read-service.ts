@@ -11,6 +11,7 @@ import { normalizePrincipal, principalHasPermission, type Principal } from '../a
 import { EventReadError } from '../events/errors.ts';
 import {
   reservationPeople,
+  tableArrivalStatus,
   tableOccupancy,
   type EventTableRecord,
   type TableReservationOccupancy,
@@ -105,6 +106,8 @@ function toAssignmentReadDTO(assignment: TableAssignmentReadModel): TableAssignm
     eventId: assignment.eventId,
     assignedAt: assignment.assignedAt,
     checkedInAt: assignment.checkedInAt,
+    checkedOutAt: assignment.checkedOutAt,
+    arrivalStatus: tableArrivalStatus(assignment),
     reservation: {
       guestName: reservation.guestName,
       bookingCode: reservation.bookingCode,

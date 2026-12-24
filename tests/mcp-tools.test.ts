@@ -93,6 +93,9 @@ function fakeTables() {
     checkedInAt: index === 1 ? '2026-12-01T12:00:00.000Z' : null,
     checkedInByEmployeeId: index === 1 ? 'emp-secret' : null,
     checkedInByUserId: index === 1 ? 'user-secret' : null,
+    checkedOutAt: null,
+    checkedOutByEmployeeId: null,
+    checkedOutByUserId: null,
     reservation: {
       id: index === 1 ? RESERVATION_1_ID : RESERVATION_2_ID,
       eventId: NATAL_2026,

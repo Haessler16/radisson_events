@@ -2,7 +2,12 @@
  * DTOs explícitos de Mesas. Não expõem linhas completas de banco nem dados
  * sensíveis da reserva (telefone, notas, valores financeiros).
  */
-import type { TableOccupancy, TableOccupancyStatus, TableType } from '../../domain/tables.ts';
+import type {
+  TableArrivalStatus,
+  TableOccupancy,
+  TableOccupancyStatus,
+  TableType,
+} from '../../domain/tables.ts';
 
 export type {
   ReservationTableAssignmentReadDTO,
@@ -55,6 +60,10 @@ export type TableAssignmentDTO = {
   checkedInAt: string | null;
   checkedInByEmployeeId: string | null;
   checkedInByUserId: string | null;
+  checkedOutAt: string | null;
+  checkedOutByEmployeeId: string | null;
+  checkedOutByUserId: string | null;
+  arrivalStatus: TableArrivalStatus;
   reservation: TableReservationDTO;
 };
 
@@ -90,6 +99,16 @@ export type UnassignReservationResultDTO = {
 export type CheckInReservationResultDTO = {
   assignment: TableAssignmentDTO;
   alreadyCheckedIn: boolean;
+};
+
+export type CheckOutReservationResultDTO = {
+  assignment: TableAssignmentDTO;
+  alreadyCheckedOut: boolean;
+};
+
+export type ReopenCheckoutResultDTO = {
+  assignment: TableAssignmentDTO;
+  reopened: boolean;
 };
 
 export type TableMutationCountDTO = {

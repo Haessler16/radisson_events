@@ -28,9 +28,13 @@ import type {
   AssignmentListQuery,
   CheckInRepositoryResult,
   CheckInReservationRepositoryInput,
+  CheckOutRepositoryResult,
+  CheckOutReservationRepositoryInput,
   CreateTableRepositoryInput,
   CreateTablesBulkRepositoryInput,
   DeleteTablesRepositoryInput,
+  ReopenCheckoutRepositoryInput,
+  ReopenCheckoutRepositoryResult,
   RenumberTablesRepositoryInput,
   ReservationAssignmentQuery,
   SaveLayoutRepositoryInput,
@@ -66,6 +70,20 @@ function eventTables(data: TablesData): EventTableRecord[] {
 
 function tableAssignments(data: TablesData): TableAssignmentRecord[] {
   if (!Array.isArray(data.tableAssignments)) data.tableAssignments = [];
+  // Compatibilidade com arquivos gerados antes do checkout: campos ausentes
+  // equivalem a "sem checkout", sem sobrescrever check-ins existentes.
+  for (const assignment of data.tableAssignments) {
+    if (typeof assignment.checkedInAt !== 'string') assignment.checkedInAt = null;
+    if (typeof assignment.checkedInByEmployeeId !== 'string') {
+      assignment.checkedInByEmployeeId = null;
+    }
+    if (typeof assignment.checkedInByUserId !== 'string') assignment.checkedInByUserId = null;
+    if (typeof assignment.checkedOutAt !== 'string') assignment.checkedOutAt = null;
+    if (typeof assignment.checkedOutByEmployeeId !== 'string') {
+      assignment.checkedOutByEmployeeId = null;
+    }
+    if (typeof assignment.checkedOutByUserId !== 'string') assignment.checkedOutByUserId = null;
+  }
   return data.tableAssignments;
 }
 
@@ -649,6 +667,9 @@ export class JsonTablesRepository implements TablesRepository {
           checkedInAt: null,
           checkedInByEmployeeId: null,
           checkedInByUserId: null,
+          checkedOutAt: null,
+          checkedOutByEmployeeId: null,
+          checkedOutByUserId: null,
         };
         assignments.push(assignment);
       }
@@ -709,6 +730,15 @@ export class JsonTablesRepository implements TablesRepository {
     });
   }
 
+  private requireAssignableReservation(data: TablesData, reservationId: string): ReservationRecord {
+    const reservation = data.reservations.find((item) => item.id === reservationId);
+    if (!reservation) throw new TableError('RESERVATION_NOT_FOUND');
+    if (!isReservationAssignable(reservation) || reservationPeople(reservation) < 1) {
+      throw new TableError('RESERVATION_NOT_ASSIGNABLE');
+    }
+    return reservation;
+  }
+
   async checkInReservation(
     input: CheckInReservationRepositoryInput,
   ): Promise<CheckInRepositoryResult> {
@@ -721,6 +751,10 @@ export class JsonTablesRepository implements TablesRepository {
       if (index < 0) throw new TableError('RESERVATION_NOT_ASSIGNED');
       const before = assignments[index];
       if (before.eventId !== input.eventId) throw new TableError('EVENT_MISMATCH');
+      this.requireAssignableReservation(data, input.reservationId);
+      if (before.checkedOutAt !== null) {
+        throw new TableError('RESERVATION_ALREADY_CHECKED_OUT');
+      }
       if (before.checkedInAt !== null) {
         return {
           assignment: this.readModel(data, before),
@@ -752,6 +786,100 @@ export class JsonTablesRepository implements TablesRepository {
         assignment: this.readModel(data, updated),
         alreadyCheckedIn: false,
       };
+    });
+  }
+
+  async checkOutReservation(
+    input: CheckOutReservationRepositoryInput,
+  ): Promise<CheckOutRepositoryResult> {
+    return withLock(async () => {
+      const data = (await readData()) as TablesData;
+      const assignments = tableAssignments(data);
+      const index = assignments.findIndex(
+        (item) => item.reservationId === input.reservationId,
+      );
+      if (index < 0) throw new TableError('RESERVATION_NOT_ASSIGNED');
+      const before = assignments[index];
+      if (before.eventId !== input.eventId) throw new TableError('EVENT_MISMATCH');
+      this.requireAssignableReservation(data, input.reservationId);
+      if (before.checkedOutAt !== null) {
+        return {
+          assignment: this.readModel(data, before),
+          alreadyCheckedOut: true,
+        };
+      }
+      if (before.checkedInAt === null) {
+        throw new TableError('CHECKOUT_REQUIRES_CHECK_IN');
+      }
+      const actor = this.resolveActor(data, input.requestId);
+      const updated: TableAssignmentRecord = {
+        ...before,
+        checkedOutAt: new Date().toISOString(),
+        checkedOutByEmployeeId: actor.employeeId,
+        checkedOutByUserId: actor.userId ?? null,
+      };
+      assignments[index] = updated;
+      this.pushAudit(data, actor, {
+        entityType: 'table_assignment',
+        entityId: updated.id,
+        action: 'checkout_mesa_registrado',
+        beforeState: before,
+        afterState: updated,
+        metadata: {
+          eventId: updated.eventId,
+          eventTableId: updated.eventTableId,
+          reservationId: updated.reservationId,
+        },
+      });
+      await writeData(data);
+      return {
+        assignment: this.readModel(data, updated),
+        alreadyCheckedOut: false,
+      };
+    });
+  }
+
+  async reopenCheckout(
+    input: ReopenCheckoutRepositoryInput,
+  ): Promise<ReopenCheckoutRepositoryResult> {
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    if (reason.length < 5 || reason.length > 500) throw new TableError('INVALID_INPUT');
+    return withLock(async () => {
+      const data = (await readData()) as TablesData;
+      const assignments = tableAssignments(data);
+      const index = assignments.findIndex(
+        (item) => item.reservationId === input.reservationId,
+      );
+      if (index < 0) throw new TableError('RESERVATION_NOT_ASSIGNED');
+      const before = assignments[index];
+      if (before.eventId !== input.eventId) throw new TableError('EVENT_MISMATCH');
+      this.requireAssignableReservation(data, input.reservationId);
+      if (before.checkedOutAt === null) {
+        throw new TableError('RESERVATION_NOT_CHECKED_OUT');
+      }
+      const actor = this.resolveActor(data, input.requestId);
+      const updated: TableAssignmentRecord = {
+        ...before,
+        checkedOutAt: null,
+        checkedOutByEmployeeId: null,
+        checkedOutByUserId: null,
+      };
+      assignments[index] = updated;
+      this.pushAudit(data, actor, {
+        entityType: 'table_assignment',
+        entityId: updated.id,
+        action: 'checkout_mesa_reaberto',
+        beforeState: before,
+        afterState: updated,
+        metadata: {
+          eventId: updated.eventId,
+          eventTableId: updated.eventTableId,
+          reservationId: updated.reservationId,
+          reason,
+        },
+      });
+      await writeData(data);
+      return { assignment: this.readModel(data, updated) };
     });
   }
 }

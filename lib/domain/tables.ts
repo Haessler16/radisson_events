@@ -7,6 +7,7 @@
  */
 export type TableType = 'two' | 'four' | 'large';
 export type TableOccupancyStatus = 'available' | 'partial' | 'full';
+export type TableArrivalStatus = 'not_arrived' | 'in_room' | 'checked_out';
 
 export type EventTableRecord = {
   id: string;
@@ -33,6 +34,9 @@ export type TableAssignmentRecord = {
   checkedInAt: string | null;
   checkedInByEmployeeId: string | null;
   checkedInByUserId: string | null;
+  checkedOutAt: string | null;
+  checkedOutByEmployeeId: string | null;
+  checkedOutByUserId: string | null;
 };
 
 /** Dados mínimos da reserva necessários para operar Mesas. */
@@ -61,7 +65,7 @@ export const TABLE_CAPACITIES_BY_TYPE: Readonly<Record<TableType, readonly numbe
   Object.freeze({
     two: Object.freeze([2]),
     four: Object.freeze([4]),
-    large: Object.freeze([6, 8]),
+    large: Object.freeze([6, 8, 10]),
   });
 
 export const MIN_TABLE_NUMBER = 1;
@@ -75,6 +79,22 @@ export function isTableType(value: unknown): value is TableType {
 export function isValidCapacityForType(type: TableType, capacity: number): boolean {
   if (!Number.isInteger(capacity)) return false;
   return TABLE_CAPACITIES_BY_TYPE[type]?.includes(capacity) ?? false;
+}
+
+/**
+ * Estado operacional de chegada derivado da atribuição. É independente do
+ * estado de ocupação da mesa (`available/partial/full`).
+ */
+export function tableArrivalStatus(
+  assignment: Pick<TableAssignmentRecord, 'checkedInAt' | 'checkedOutAt'>,
+): TableArrivalStatus {
+  if (assignment.checkedOutAt !== null && assignment.checkedOutAt !== undefined) {
+    return 'checked_out';
+  }
+  if (assignment.checkedInAt !== null && assignment.checkedInAt !== undefined) {
+    return 'in_room';
+  }
+  return 'not_arrived';
 }
 
 /** Adultos + crianças + cortesias. Cortesias ocupam lugares físicos. */

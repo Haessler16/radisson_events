@@ -6,6 +6,7 @@
  * automática, pré-visualização de capacidade e mapeamentos de exibição.
  */
 import type {
+  TableAssignmentDTO,
   TableDTO,
   TableMapDTO,
   TableMapTableDTO,
@@ -17,6 +18,8 @@ import {
   deriveTableOccupancy,
   isReservationAssignable,
   reservationPeople,
+  tableArrivalStatus,
+  type TableArrivalStatus,
   type TableOccupancyStatus,
   type TableType,
 } from '../domain/tables.ts';
@@ -26,6 +29,7 @@ import type { EventRecord } from '../domain/types.ts';
 export type TableViewMode = 'map' | 'list';
 export type TableStatusFilter = 'all' | TableOccupancyStatus;
 export type TableTypeFilter = 'all' | TableType;
+export type TableArrivalFilter = 'all' | TableArrivalStatus;
 export type TableSortKey = 'number' | 'occupancy' | 'capacity';
 export type TableSortDirection = 'asc' | 'desc';
 
@@ -34,6 +38,28 @@ export const TABLE_STATUS_LABELS: Record<TableOccupancyStatus, string> = {
   partial: 'Parcial',
   full: 'Completa',
 };
+
+export const TABLE_ARRIVAL_LABELS: Record<TableArrivalStatus, string> = {
+  not_arrived: 'Não chegou',
+  in_room: 'No salão',
+  checked_out: 'Checkout concluído',
+};
+
+export const TABLE_ARRIVAL_FILTER_OPTIONS: { value: TableArrivalFilter; label: string }[] = [
+  { value: 'all', label: 'Todos' },
+  { value: 'not_arrived', label: 'Não chegaram' },
+  { value: 'in_room', label: 'No salão' },
+  { value: 'checked_out', label: 'Checkout concluído' },
+];
+
+export const TABLE_OPERATIONAL_COLUMNS = [
+  'Mesa',
+  'Nome',
+  'Disponíveis',
+  'Estado da mesa',
+  'Estado de chegada',
+  'Ações',
+] as const;
 
 export const TABLE_TYPE_LABELS: Record<TableType, string> = {
   two: '2 lugares',
@@ -57,7 +83,7 @@ export const TABLE_TYPE_FILTER_OPTIONS: { value: TableTypeFilter; label: string 
 
 export const MAX_BULK_CREATE_TABLES = 200;
 
-export type BulkTableRowKey = 'two' | 'four' | 'large6' | 'large8';
+export type BulkTableRowKey = 'two' | 'four' | 'large6' | 'large8' | 'large10';
 
 export type BulkTableTypeRow = {
   key: BulkTableRowKey;
@@ -72,6 +98,7 @@ export const BULK_TABLE_ROWS: readonly BulkTableTypeRow[] = [
   { key: 'four', tableType: 'four', capacity: 4, label: '4 lugares', hint: 'Mesa padrão' },
   { key: 'large6', tableType: 'large', capacity: 6, label: 'Grande · 6 lugares', hint: 'Mesa grande' },
   { key: 'large8', tableType: 'large', capacity: 8, label: 'Grande · 8 lugares', hint: 'Mesa grande' },
+  { key: 'large10', tableType: 'large', capacity: 10, label: 'Grande · 10 lugares', hint: 'Mesa grande' },
 ];
 
 export type BulkTableDraft = {
@@ -289,11 +316,25 @@ export type TableFilterInput = {
   search: string;
 };
 
+/**
+ * Normaliza texto de busca: remove acentos, ignora maiúsculas/minúsculas,
+ * espaços nas pontas e espaços repetidos. Assim "  JOÃO   SILVA " encontra
+ * "Joao Silva" e buscas parciais funcionam de forma previsível.
+ */
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function filterTables<T extends TableMapTableDTO>(
   tables: readonly T[],
   filters: TableFilterInput,
 ): T[] {
-  const term = filters.search.trim().toLowerCase();
+  const term = normalizeSearchText(filters.search);
   return tables.filter((table) => {
     if (filters.type !== 'all' && table.tableType !== filters.type) return false;
     if (filters.status !== 'all') {
@@ -304,10 +345,89 @@ export function filterTables<T extends TableMapTableDTO>(
     if (String(table.tableNumber).includes(term)) return true;
     return table.assignments.some(
       (assignment) =>
-        assignment.reservation.guestName.toLowerCase().includes(term) ||
-        assignment.reservation.bookingCode.toLowerCase().includes(term),
+        normalizeSearchText(assignment.reservation.guestName).includes(term) ||
+        normalizeSearchText(assignment.reservation.bookingCode).includes(term),
     );
   });
+}
+
+export type TableListRow = {
+  key: string;
+  table: TableMapTableDTO;
+  assignment: TableAssignmentDTO | null;
+  arrivalStatus: TableArrivalStatus | null;
+  guestName: string | null;
+  bookingCode: string | null;
+};
+
+/**
+ * Linhas operacionais da lista: uma por reserva atribuída; mesa sem reservas
+ * aparece uma vez com `Sem reserva` e sem estado de chegada/check-in.
+ */
+export function buildTableListRows(
+  tables: readonly TableMapTableDTO[],
+): TableListRow[] {
+  const rows: TableListRow[] = [];
+  for (const table of tables) {
+    if (table.assignments.length === 0) {
+      rows.push({
+        key: `${table.id}:empty`,
+        table,
+        assignment: null,
+        arrivalStatus: null,
+        guestName: null,
+        bookingCode: null,
+      });
+      continue;
+    }
+    const assignments = [...table.assignments].sort(
+      (a, b) => a.assignedAt.localeCompare(b.assignedAt) || a.id.localeCompare(b.id),
+    );
+    for (const assignment of assignments) {
+      rows.push({
+        key: `${table.id}:${assignment.id}`,
+        table,
+        assignment,
+        arrivalStatus: assignment.arrivalStatus ?? tableArrivalStatus(assignment),
+        guestName: assignment.reservation.guestName,
+        bookingCode: assignment.reservation.bookingCode,
+      });
+    }
+  }
+  return rows;
+}
+
+export function filterTableListRows(
+  rows: readonly TableListRow[],
+  filters: { arrival: TableArrivalFilter; search: string },
+): TableListRow[] {
+  const term = normalizeSearchText(filters.search);
+  return rows.filter((row) => {
+    if (filters.arrival !== 'all') {
+      if (row.assignment === null || row.arrivalStatus !== filters.arrival) return false;
+    }
+    if (!term) return true;
+    if (String(row.table.tableNumber).includes(term)) return true;
+    if (normalizeSearchText(row.guestName ?? '').includes(term)) return true;
+    return normalizeSearchText(row.bookingCode ?? '').includes(term);
+  });
+}
+
+export type TableArrivalCounts = Record<TableArrivalFilter, number>;
+
+export function countTableListRowsByArrival(
+  rows: readonly TableListRow[],
+): TableArrivalCounts {
+  const counts: TableArrivalCounts = {
+    all: rows.length,
+    not_arrived: 0,
+    in_room: 0,
+    checked_out: 0,
+  };
+  for (const row of rows) {
+    if (row.arrivalStatus) counts[row.arrivalStatus] += 1;
+  }
+  return counts;
 }
 
 function sortValue(table: TableMapTableDTO, key: TableSortKey): number {

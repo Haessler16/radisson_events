@@ -4,7 +4,11 @@
  * Não expõem ids de atribuição, usuários/empregados responsáveis, telefone,
  * notas, dados financeiros, pagamentos, proveniência ou auditoria.
  */
-import type { TableOccupancyStatus, TableType } from '../../domain/tables.ts';
+import type {
+  TableArrivalStatus,
+  TableOccupancyStatus,
+  TableType,
+} from '../../domain/tables.ts';
 
 export type TableReadDTO = {
   id: string;
@@ -29,6 +33,8 @@ export type TableAssignmentReadDTO = {
   eventId: string;
   assignedAt: string;
   checkedInAt: string | null;
+  checkedOutAt: string | null;
+  arrivalStatus: TableArrivalStatus;
   reservation: {
     guestName: string;
     bookingCode: string;

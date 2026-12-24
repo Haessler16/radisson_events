@@ -361,6 +361,9 @@ test('tables read: serviço nunca devolve mais que o limite mesmo se o repositó
       checkedInAt: null,
       checkedInByEmployeeId: null,
       checkedInByUserId: null,
+      checkedOutAt: null,
+      checkedOutByEmployeeId: null,
+      checkedOutByUserId: null,
     };
     return {
       ...base,
