@@ -531,6 +531,8 @@ test('Ficha 13 JSON: ciclo check-in/checkout, auditoria, duplicidade, concorrên
 
     const beforeCheckoutMap = await service.getTableMap({ eventId: NATAL_2026 });
     const occupancyBefore = beforeCheckoutMap.tables[0]?.occupancy;
+    assert.equal(occupancyBefore?.assignedPeople, 3);
+    assert.equal(occupancyBefore?.availableSeats, 7);
     const assignmentId = checkedIn.assignment.id;
     const checkInAt = checkedIn.assignment.checkedInAt;
 
@@ -563,11 +565,13 @@ test('Ficha 13 JSON: ciclo check-in/checkout, auditoria, duplicidade, concorrên
     assert.equal(checkoutAudits[0]?.metadata.reservationId, reservation.id);
     assert.equal((checkoutAudits[0]?.metadata.eventId as string), NATAL_2026);
 
-    // Checkout não remove atribuição, não altera check-in nem ocupação.
+    // Checkout não remove atribuição, preserva check-in e libera capacidade operacional.
     const map = await service.getTableMap({ eventId: NATAL_2026 });
     assert.equal(map.tables[0]?.assignments.length, 1);
     assert.equal(map.tables[0]?.assignments[0]?.id, assignmentId);
-    assert.deepEqual(map.tables[0]?.occupancy, occupancyBefore);
+    assert.equal(map.tables[0]?.occupancy.assignedPeople, 0);
+    assert.equal(map.tables[0]?.occupancy.availableSeats, 10);
+    assert.equal(map.tables[0]?.occupancy.status, 'available');
     assert.equal(map.tables[0]?.assignments[0]?.checkedInAt, checkInAt);
 
     // Checkout duplicado é idempotente sem nova auditoria nem novo horário.

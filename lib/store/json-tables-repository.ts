@@ -179,6 +179,7 @@ export class JsonTablesRepository implements TablesRepository {
     for (const assignment of tableAssignments(data)) {
       if (assignment.eventTableId !== tableId) continue;
       if (excludeReservationId && assignment.reservationId === excludeReservationId) continue;
+      if (assignment.checkedOutAt !== null && assignment.checkedOutAt !== undefined) continue;
       const reservation = data.reservations.find((item) => item.id === assignment.reservationId);
       if (!reservation) continue;
       if (!isReservationAssignable(reservation)) continue;
@@ -853,9 +854,15 @@ export class JsonTablesRepository implements TablesRepository {
       if (index < 0) throw new TableError('RESERVATION_NOT_ASSIGNED');
       const before = assignments[index];
       if (before.eventId !== input.eventId) throw new TableError('EVENT_MISMATCH');
-      this.requireAssignableReservation(data, input.reservationId);
+      const reservation = this.requireAssignableReservation(data, input.reservationId);
       if (before.checkedOutAt === null) {
         throw new TableError('RESERVATION_NOT_CHECKED_OUT');
+      }
+      const table = this.findTable(data, before.eventTableId);
+      if (table.eventId !== before.eventId) throw new TableError('EVENT_MISMATCH');
+      const occupancy = this.occupancyFor(data, table.id, before.reservationId);
+      if (occupancy + reservationPeople(reservation) > table.capacity) {
+        throw new TableError('TABLE_CAPACITY_EXCEEDED');
       }
       const actor = this.resolveActor(data, input.requestId);
       const updated: TableAssignmentRecord = {

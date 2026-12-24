@@ -150,12 +150,17 @@ export function deriveTableOccupancy(capacity: number, assignedPeople: number): 
 
 export function tableOccupancy(
   table: Pick<EventTableRecord, 'id' | 'capacity'>,
-  assignments: readonly { eventTableId: string; reservation: TableReservationOccupancy }[],
+  assignments: readonly {
+    eventTableId: string;
+    checkedOutAt?: string | null;
+    reservation: TableReservationOccupancy;
+  }[],
 ): TableOccupancy {
   const assignedPeople = assignments
     .filter(
       (assignment) =>
         assignment.eventTableId === table.id &&
+        (assignment.checkedOutAt === null || assignment.checkedOutAt === undefined) &&
         reservationCountsForOccupancy(assignment.reservation),
     )
     .reduce((total, assignment) => total + reservationPeople(assignment.reservation), 0);
