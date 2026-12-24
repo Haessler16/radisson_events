@@ -1,8 +1,10 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
+import { ThemeColorSync } from '@/components/ui/theme-color-sync';
 import { ThemePrintGuard } from '@/components/ui/theme-print-guard';
 import { DevToolsGuard } from '@/components/security/devtools-guard';
+import { THEME_COLORS, THEME_STORAGE_KEY } from '@/lib/ui/theme-colors';
 
 export const metadata: Metadata = {
   title: 'Radisson | Gestão de Eventos',
@@ -23,11 +25,10 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#f7f6f2',
+  themeColor: THEME_COLORS.light,
 };
 
-const THEME_BOOTSTRAP =
-  "try{if(localStorage.getItem('radisson-theme')==='dark'){document.documentElement.classList.add('dark')}}catch(e){}";
+const THEME_BOOTSTRAP = `try{var d=document.documentElement;if(localStorage.getItem('${THEME_STORAGE_KEY}')==='dark'){d.classList.add('dark')}var s=function(){var m=document.querySelector('meta[name="theme-color"]');if(m){m.setAttribute('content',d.classList.contains('dark')?'${THEME_COLORS.dark}':'${THEME_COLORS.light}')}};s();document.addEventListener('DOMContentLoaded',s)}catch(e){}`;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // Nonce emitido pelo middleware e aplicado ao único script inline da aplicação.
@@ -49,6 +50,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         />
       </head>
       <body>
+        <ThemeColorSync />
         <ThemePrintGuard />
         <DevToolsGuard />
         {children}

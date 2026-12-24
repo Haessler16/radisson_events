@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
+import { THEME_STORAGE_KEY } from '@/lib/ui/theme-colors';
 
 type Theme = 'light' | 'dark';
-
-const STORAGE_KEY = 'radisson-theme';
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>('light');
@@ -19,7 +18,7 @@ export function ThemeToggle() {
     setTheme(next);
     document.documentElement.classList.toggle('dark', next === 'dark');
     try {
-      window.localStorage.setItem(STORAGE_KEY, next);
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
       // Armazenamento indisponível: o tema continua válido para esta sessão.
     }

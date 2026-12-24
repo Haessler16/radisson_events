@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { THEME_COLORS } from '../lib/ui/theme-colors.ts';
 
 function pngSize(buffer: Buffer): { width: number; height: number } {
   const signature = buffer.subarray(0, 8).toString('hex');
@@ -48,6 +49,21 @@ test('metadata do App Router declara todos os ícones públicos', async () => {
   ]) {
     assert.ok(layout.includes(icon), `metadata deve referenciar ${icon}`);
   }
+});
+
+test('theme-color acompanha o canvas claro e escuro', async () => {
+  const css = await fs.readFile(path.resolve('app/globals.css'), 'utf8');
+  const rootBlock = css.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+  const darkBlock = css.match(/\.dark\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+  assert.match(rootBlock, new RegExp(`--canvas:\\s*${THEME_COLORS.light}`, 'i'));
+  assert.match(darkBlock, new RegExp(`--canvas:\\s*${THEME_COLORS.dark}`, 'i'));
+
+  const layout = await fs.readFile(path.resolve('app/layout.tsx'), 'utf8');
+  assert.match(layout, /themeColor:\s*THEME_COLORS\.light/);
+  assert.match(layout, /<ThemeColorSync\s*\/>/);
+
+  const toggle = await fs.readFile(path.resolve('components/ui/theme-toggle.tsx'), 'utf8');
+  assert.ok(toggle.includes('THEME_STORAGE_KEY'));
 });
 
 test('sidebar não expõe o provedor do banco em produção', async () => {
