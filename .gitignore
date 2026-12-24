@@ -19,5 +19,6 @@ pnpm-debug.log*
 
 # Supabase CLI local state and temp artifacts (no subir al repo)
 .supabase/
+supabase/.temp/
 .temp/
 *.local
